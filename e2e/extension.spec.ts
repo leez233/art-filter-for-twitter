@@ -713,3 +713,29 @@ test('设置页：数字能用键盘输入，同一刻连点两项都保住', as
   await boxes.evaluateAll((l) => { const on = l.filter((x) => (x as HTMLInputElement).checked).slice(0, 2) as HTMLInputElement[]; on.forEach((x) => x.click()); });
   await expect.poll(async () => Object.values((await ai()).send).filter(Boolean).length).toBe(before - 2);
 });
+
+test('诊断页误判统计：先显示偏差说明，点击后才计算并提示没有样本', async ({ ext }) => {
+  const opt = await options(ext);
+  // 记录实际发出的统计请求，避免把加载中或隐藏的结果当成没有计算。
+  await opt.evaluate(() => {
+    const root = document.documentElement;
+    root.dataset.accuracyCalls = '0';
+    chrome.runtime.sendMessage = new Proxy(chrome.runtime.sendMessage, {
+      apply(send, receiver, args) {
+        if (args[0]?.method === 'getAccuracyStats') {
+          root.dataset.accuracyCalls = String(Number(root.dataset.accuracyCalls) + 1);
+        }
+        return Reflect.apply(send, receiver, args);
+      },
+    });
+  });
+  await opt.locator('nav').getByText('诊断').click();
+  const section = opt.locator('section').filter({ has: opt.getByRole('heading', { name: '误判统计' }) }).last();
+  const calculate = section.getByRole('button', { name: /计算|开始统计|重新统计/ });
+  await expect(calculate).toBeEnabled();
+  await expect(section.getByText(/偏差|不能代表|不代表/).first()).toBeVisible();
+  await expect(opt.locator('html')).toHaveAttribute('data-accuracy-calls', '0');
+  await calculate.click();
+  await expect(opt.locator('html')).toHaveAttribute('data-accuracy-calls', '1');
+  await expect(section.getByText(/(没有|暂无|还没|尚无).{0,16}(样本|手动指定|统计数据)/).first()).toBeVisible();
+});
