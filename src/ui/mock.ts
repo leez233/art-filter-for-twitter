@@ -366,4 +366,13 @@ export const mockApi: AppApi = {
   async exportDebugSample() {
     return JSON.stringify({ redacted: true, generatedAt: Date.now(), fields: { user: ['id', 'handle', 'bio', 'media', 'followers'], tweet: ['id', 'text', 'media', 'aiDisclosed'] } }, null, 2);
   },
+
+  // 占位，由界面任务换成预览数据
+  async getAccuracyStats() {
+    throw new Error('误判统计还没有实现');
+  },
+
+  async exportAccuracyStats() {
+    throw new Error('误判统计还没有实现');
+  },
 };

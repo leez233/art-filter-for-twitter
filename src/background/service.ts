@@ -467,6 +467,9 @@ export function createService(db: AppDb) {
     getDiagnostics: diag.getDiagnostics,
     resetDiagnostics: diag.resetDiagnostics,
     exportDebugSample: diag.exportSample,
+    // 占位，由核心逻辑任务替换
+    getAccuracyStats: async () => { throw new Error('误判统计还没有实现'); },
+    exportAccuracyStats: async () => { throw new Error('误判统计还没有实现'); },
   });
 
   async function onRpc(method: ApiMethod, args: unknown[], scope: string, tab?: chrome.tabs.Tab) {
