@@ -9,6 +9,7 @@ import { ingest } from '@/db/ingest';
 import { cleanup, exportData, importData, resetUser } from '@/db/maintain';
 import type { AppDb } from '@/db/schema';
 import type { DeepStep, PageEvent, PageRequest, ViewsReply } from '@/page/protocol';
+import { exportAccuracyStats, getAccuracyStats } from './accuracy';
 import { estimate, resolveTarget } from './batch';
 import { readFans, readKnown } from './fans';
 import { createCollector } from './collect';
@@ -467,9 +468,8 @@ export function createService(db: AppDb) {
     getDiagnostics: diag.getDiagnostics,
     resetDiagnostics: diag.resetDiagnostics,
     exportDebugSample: diag.exportSample,
-    // 占位，由核心逻辑任务替换
-    getAccuracyStats: async () => { throw new Error('误判统计还没有实现'); },
-    exportAccuracyStats: async () => { throw new Error('误判统计还没有实现'); },
+    getAccuracyStats: async (opts) => getAccuracyStats(db, await currentViewer(), await getSettings(), opts),
+    exportAccuracyStats: async (opts) => exportAccuracyStats(db, await currentViewer(), await getSettings(), opts),
   });
 
   async function onRpc(method: ApiMethod, args: unknown[], scope: string, tab?: chrome.tabs.Tab) {
