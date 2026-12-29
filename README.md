@@ -44,6 +44,8 @@ pnpm zip
 
 构建结果在 `dist/edge-mv3` 和 `dist/chrome-mv3`，可以直接加载。
 
+发布新版本：改好 `package.json` 的版本号和 `CHANGELOG.md`，提交后推送同名标签（如 `v0.6.3`），GitHub Actions 会自动检查、构建并放到 Releases。浏览器测试（`pnpm e2e`）不在自动流程里，发布前请在本机跑。
+
 文档：[架构与开发](docs/架构与开发.md) · [数据能力与限制](docs/数据能力与限制.md) · [检测规则](docs/检测规则.md) · [AI 接口配置](docs/AI接口配置.md) · [隐私说明](docs/隐私说明.md) · [更新记录](CHANGELOG.md) · [待办](TODO.md)
 
 参考了 [twitter-web-exporter](https://github.com/prinsss/twitter-web-exporter)（MIT，服务器渲染数据的旁听思路）、[MXGA](https://github.com/foru17/make-x-great-again)、[Nitter](https://github.com/zedeus/nitter)（均为 AGPL，只借鉴思路，没有复制代码）、[twitter-openapi](https://github.com/fa0311/twitter-openapi)（字段定义）。

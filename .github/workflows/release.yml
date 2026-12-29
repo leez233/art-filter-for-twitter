@@ -1,0 +1,37 @@
+name: 发布
+
+# 推送版本标签（如 v0.6.2）后：检查、构建、放到 Releases
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: 核对标签与版本号
+        run: |
+          v="v$(node -p "require('./package.json').version")"
+          [ "$v" = "$GITHUB_REF_NAME" ] || { echo "::error::标签 $GITHUB_REF_NAME 与 package.json 的 $v 不一致"; exit 1; }
+      - run: npm install -g pnpm@12.31.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec wxt prepare
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm run zip
+      - name: 发布安装包
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v h="## $v " 'index($0, "## ") == 1 { on = index($0, h) == 1; next } on' CHANGELOG.md > notes.md
+          printf '\n%s\n' 'Edge 下载 `-edge.zip`，Chrome 下载 `-chrome.zip`，安装步骤见 README。判断会出错，结果只供自己筛选时参考。' >> notes.md
+          gh release create "$GITHUB_REF_NAME" dist/*-chrome.zip dist/*-edge.zip --verify-tag --title "$v" --notes-file notes.md
