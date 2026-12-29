@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect, test as base, type BrowserContext, type Page } from '@playwright/test';
@@ -738,4 +739,51 @@ test('诊断页误判统计：先显示偏差说明，点击后才计算并提�
   await calculate.click();
   await expect(opt.locator('html')).toHaveAttribute('data-accuracy-calls', '1');
   await expect(section.getByText(/(没有|暂无|还没|尚无).{0,16}(样本|手动指定|统计数据)/).first()).toBeVisible();
+});
+
+test('诊断页误判统计：导入筛选、键盘打开详情、下载匿名样本', async ({ ext }) => {
+  const { id } = await mockX(ext.context, 'new');
+  const page = await ext.context.newPage();
+  await page.goto('https://x.com/home');
+  await expect(badge(page, id(1))).toHaveText('AI 100');
+  await expect(badge(page, id(2))).toHaveText(/^手绘 \d+$/);
+
+  const opt = await options(ext);
+  await rpc(opt, 'setOverride', ['101'], 'human');
+  expect(await rpc(opt, 'importList', { target: 'ai', text: '@synth_human' })).toMatchObject({ added: 1 });
+  await opt.locator('nav').getByText('诊断').click();
+  const section = opt.locator('section').filter({ has: opt.getByRole('heading', { name: '误判统计' }) }).last();
+  await section.getByRole('button', { name: '开始统计' }).click();
+  const total = section.getByText('计入人数', { exact: true }).locator('..');
+  await expect(total.getByText('1', { exact: true })).toBeVisible();
+  await expect(section.getByRole('heading', { name: '五项重点判错' })).toBeVisible();
+  await expect(section.getByText('样本不足 20 人')).toHaveCount(5);
+  await expect(section.getByRole('heading', { name: '7×7 分类对照表' })).toBeVisible();
+  const matrix = section.getByRole('table').filter({ has: opt.getByRole('rowheader') });
+  await expect(matrix.getByRole('cell')).toHaveCount(49);
+
+  await section.getByRole('checkbox', { name: '计入导入名单' }).check();
+  await expect(total.getByText('2', { exact: true })).toBeVisible();
+  const row = section.getByRole('button', { name: '查看 @synth_human 详情' });
+  await row.focus();
+  await expect(row).toBeFocused();
+  await opt.keyboard.press('Enter');
+  await expect(opt.getByRole('dialog')).toContainText('@synth_human');
+  await opt.keyboard.press('Escape');
+  await expect(opt.getByRole('dialog')).toHaveCount(0);
+
+  const downloading = opt.waitForEvent('download');
+  await section.getByRole('button', { name: '导出匿名统计' }).click();
+  const download = await downloading;
+  const raw = await readFile(await download.path(), 'utf8');
+  const data = JSON.parse(raw);
+  expect(data.includeImported).toBe(true);
+  expect(data.samples).toHaveLength(2);
+  expect(data.samples).toEqual(expect.arrayContaining([
+    expect.objectContaining({ manual: 'human', auto: 'ai' }),
+    expect.objectContaining({ manual: 'ai', auto: 'human' }),
+  ]));
+  for (const value of ['synth_ai', 'synth_human', 'AIイラストを投稿しています', 'イラストを描いています。AI学習禁止 skeb.jp/@example']) {
+    expect(raw).not.toContain(value);
+  }
 });
