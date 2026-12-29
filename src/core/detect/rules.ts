@@ -1,0 +1,65 @@
+import type { BuiltinRule } from '@/app/api';
+
+type Spec = Omit<BuiltinRule, 'code'>;
+const r = (side: Spec['side'], source: Spec['source'], defaultWeight: number, name: string, description: string): Spec =>
+  ({ side, source, defaultWeight, name, description });
+
+/** defaultWeight 是该规则能给到的最高分；有分档的规则按命中数量给一部分 */
+export const RULES = {
+  'bio.ai.explicit': r('ai', 'bio', 100, '自述用 AI 出图', '昵称或简介明确说作品由 AI 生成，或写明所用的 AI 绘图工具。单条即可定论。'),
+  'bio.ai.mixed': r('mixed', 'bio', 90, '自述 AI 与手绘混合', '简介同时说明用 AI 和加笔/手绘，或只是偶尔用 AI。单条即可判为混合。'),
+  'bio.ai.weak': r('ai', 'bio', 35, '简介提到 AI', '像画师的简介里提到 AI，但没说作品是 AI 生成的。'),
+  'bio.ai.handle': r('ai', 'bio', 15, '用户名含 AI 绘画字样', '用户名含 aiart、aiillust 等字样，只作辅助。'),
+  'bio.ai.community': r('ai', 'bio', 25, '主页挂着 AI 绘画群组', '主页展示的 X 群组是 AI 绘画交流群。加入群组不等于自己用 AI，只作辅助。'),
+  'bio.ai.topic': r('context', 'bio', 0, '谈论 AI 但不像画师', '技术、游戏开发、VTuber 等账号提到 AI，不计分。'),
+  'bio.anti_ai': r('human', 'bio', 30, '声明反对或不用 AI', '简介写明不用 AI、禁止 AI 学习等。AI 作者偶尔也会写禁止学习，所以不单独定论。'),
+  'bio.career': r('human', 'bio', 20, '有出版或设计经历', '简介提到同人志、连载、单行本、角色设计等。'),
+  'event.booth': r('human', 'bio', 45, '有同人展摊位', '昵称或简介写着摊位号，例如「C109 2日目 東3 ヤ-46b」。AI 作者也有出展的，所以压不过自述用 AI。'),
+  'event.mention': r('human', 'bio', 15, '提到同人展', '昵称或简介提到 C109、コミティア 等，但没有摊位号。可能只是去逛展。'),
+  'event.tweets': r('human', 'tweet', 35, '发过出展内容', '本人原创媒体推文带展会话题，或写着摊位、新刊、お品書き。按条数分档，Cosplay 和一般参加不算。'),
+  'tweet.ai_hashtag': r('ai', 'tweet', 85, '原创图带 AI 标签', '本人原创媒体推文带 #AIイラスト、#aiart 等标签，按条数和占比分档。'),
+  'tweet.ai_text': r('ai', 'tweet', 60, '推文说明是 AI 图', '本人原创媒体推文正文写明由 AI 生成，按条数和占比分档。'),
+  'tweet.anti_ai': r('human', 'tweet', 15, '推文声明反对或不用 AI', '本人原创媒体推文写明不用 AI 或禁止 AI 学习。'),
+  'tweet.disclosed': r('ai', 'disclosure', 85, 'X 标记含 AI 内容', '本人原创媒体推文被 X 标记含 AI 内容，按条数和占比分档。单条不会判为 AI 作者。'),
+  'pixiv.ai': r('ai', 'pixiv', 100, 'Pixiv 上标为 AI 生成', '你点了核对后，抽查到的 Pixiv 作品多数由作者自己标为 AI 生成。单条即可定论。'),
+  'pixiv.mixed': r('mixed', 'pixiv', 70, 'Pixiv 上部分标为 AI', '抽查到的 Pixiv 作品里，至少 2 件标为 AI 生成，但不到一半。'),
+  'pixiv.non_ai': r('human', 'pixiv', 45, 'Pixiv 上标为非 AI', '抽查到的 Pixiv 作品由作者标为不是 AI 生成。是自己填的，所以不单独定论。'),
+  'pixiv.early': r('human', 'pixiv', 55, 'Pixiv 上有早期作品', 'AI 绘画流行前就在 Pixiv 投稿。'),
+  'process.wip': r('human', 'process', 50, '发过草稿或过程图', '带媒体的原创推文提到草稿、线稿、过程，重复出现时分数更高。'),
+  'process.mention': r('human', 'process', 5, '文字提到作画过程', '不带图的原创推文至少两次提到草稿、线稿等。'),
+  'dimensions.generator': r('ai', 'dimensions', 70, '图片多为 AI 出图尺寸', '多张原创图符合出图模型的画布比例，或长宽比各异但像素总数相同。'),
+  'dimensions.canvas': r('human', 'dimensions', 30, '整数画布', '图片多为 2000×1600 这类人手填的整数尺寸，出图模型给不出。单独不定论。'),
+  'history.steady': r('human', 'history', 12, '长期稳定发图', '一年半以上几乎月月发图，每月只有几条。很弱，只作辅助。'),
+  'history.pre_ai_images': r('human', 'history', 55, 'AI 流行前就发图', '2022-08-22（Stable Diffusion 公开）之前就发过原创图片。'),
+  'history.account_age': r('human', 'history', 8, '老账号', '账号注册于 2022-08-22 之前。很弱，只作辅助。'),
+  'activity.high_output': r('ai', 'activity', 40, '发图量高', '日均媒体推文多。一口气搬来的库存不算，新号至少按 90 天摊。产量再高也不会单独判为疑似。'),
+  'activity.sustained': r('ai', 'activity', 15, '长期持续高产', '近 90 天日均媒体推文持续偏高。'),
+  'activity.daily_posts': r('ai', 'activity', 20, '几乎每天发图', '按见到的发图日期算，不按张数：30 天里有 20 天以上发新图，或最近 10 天里有 8 天以上。同一天发再多也只算一天，过程图和旧作不算。只作辅助，单独不会判疑似。'),
+  'activity.sudden_change': r('ai', 'activity', 8, '发图量突增', '近 7 天日均媒体推文达到近 90 天平均的 3 倍以上。'),
+  'activity.media_share': r('context', 'activity', 0, '媒体推文占比', '媒体推文占全部推文的比例，只作说明。'),
+  'activity.reposter': r('context', 'activity', 0, '以转推为主', '见到的推文绝大多数是转推，几乎没有原创图。用于判为转发号。'),
+  'activity.sharer': r('context', 'activity', 0, '分享别人的作品', '简介自称分享喜欢的作品，图又多由手机截屏裁成。用于判为搬运。'),
+  'activity.prolific': r('context', 'activity', 0, '疑似高产', '发图明显偏密，图不是截屏或小图，并有创作迹象或像样的反响。只在结论为未知时作提示，不计分，也不会触发隐藏或屏蔽。'),
+  'activity.casual_images': r('context', 'activity', 0, '多是截图和日常图', '图片多为截图或小图、互动很低，且没有创作迹象。用于判为非画师。'),
+  'activity.rarely_media': r('context', 'activity', 0, '很少发图', '发推不少但几乎不带媒体。用于判为非画师。'),
+  'platform.commission': r('human', 'platform', 25, '挂有禁 AI 的约稿平台', 'Skeb、VGen、pixiv 约稿不收 AI 作品。只挂链接分数较低。'),
+  'platform.delivered': r('human', 'platform', 50, '在禁 AI 平台交过稿', '带图推文写明在 Skeb、VGen 或 pixiv 约稿交付作品。委托人晒图不算。'),
+  'platform.ai_site': r('ai', 'platform', 35, '链接到 AI 绘图站', '简介链接指向 PixAI、SeaArt、Prompton 等。'),
+  'bio.illustrator': r('human', 'bio', 12, '接稿的插画师', '自称插画师，并挂着禁止 AI 作品的约稿平台。只自称不算，AI 作者也会这么写。'),
+  'platform.fanbox': r('human', 'platform', 18, '挂有 FANBOX', 'FANBOX 的规约禁止 AI 生成作品。入驻不审核，所以比约稿平台分低。'),
+  'platform.sponsor': r('context', 'platform', 0, '赞助或作品站', 'Patreon、Fantia、BOOTH、Ko-fi、Pixiv 等。真人和 AI 作者都在用，不计分。'),
+  'social.trusted_followers': r('human', 'social', 40, '可信画师关注', '按可信画师关注得有多挑剔、独立人数和时间衰减计分。没有可信关注不算任何证据。'),
+  'social.trusted_retweeters': r('human', 'social', 45, '可信画师转发过作品', '同上，并考虑转发次数。同一人既关注又转发时减半，避免重复计算。'),
+  'social.fans_artists': r('human', 'social', 25, '被不少画师关注', '看的是谁关注了此人（follower）：抽样的关注者里，接稿或反 AI 的画师占比高。'),
+  'social.known_artists': r('human', 'social', 40, '你关注的画师也关注了此人', '来自“你认识的关注者”。按人数给 12、22、32、40 分，分量比陌生关注者重。换登录账号后重新算。'),
+  'social.retweeted_ai': r('context', 'social', 0, '转发过 AI 创作者', '转发别人的作品不说明自己的作品，不计分。'),
+  'model.ai': r('ai', 'model', 50, '模型倾向 AI', '模型分析倾向 AI。没有其他独立证据时最多判为疑似。'),
+  'model.human': r('human', 'model', 50, '模型倾向真人', '模型分析倾向真人创作。'),
+  'model.lean_ai': r('ai', 'model', 15, '模型略偏 AI', '模型认为无法判断，但它给的 AI 分明显更高。只作弱证据，单独不会判疑似。'),
+  'model.lean_human': r('human', 'model', 15, '模型略偏手绘', '模型认为无法判断，但它给的手绘分明显更高。只作弱证据。'),
+  'model.other': r('context', 'model', 0, '模型的其他结论', '模型认为是非画师、转发号或无法判断。'),
+  'user.override': r('context', 'user', 0, '手动指定', '你亲自指定的分类，优先于一切规则，不改变两个分数。'),
+} satisfies Record<string, Spec>;
+
+export type RuleCode = keyof typeof RULES;
+export const BUILTIN_RULES: BuiltinRule[] = (Object.keys(RULES) as RuleCode[]).map((code) => ({ code, ...RULES[code] }));
