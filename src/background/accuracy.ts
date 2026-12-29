@@ -7,7 +7,8 @@ import type { AppDb } from '@/db/schema';
 
 const BATCH_SIZE = 100;
 
-async function collect(db: AppDb, viewer: string | null, settings: Settings, { includeImported = false }: AccuracyOptions, at: number) {
+async function collect(db: AppDb, viewer: string | null, settings: Settings, opts: AccuracyOptions, at: number) {
+  const includeImported = opts?.includeImported === true;
   // 先从主键取名单。每批由 loadDossiers 内的 overridesFor 选出生效的指定。
   const ids = new Set<string>();
   for (const [scope, id] of await db.manual_overrides.toCollection().primaryKeys()) {
