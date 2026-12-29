@@ -117,6 +117,8 @@ const NO_HAND = /(?:加筆|手描き)(?:なし|無し|は?(?:でき|出来|し)(
 const SOMETIMES = new RegExp(`(?:時折|時々|たまに|ときどき|偶尔|偶爾|有时|有時|sometimes|occasional(?:ly)?|가끔)[^\\n。/]{0,16}${AI}`, 'iu');
 const TECH = /エンジニア|プログラマ|プログラミング|開発|研究|博士|機械学習|データサイエン|コンサル|ニュース|情報発信|解説|株式|投資|経営|代表取締役|engineer|developer|(?<![a-z])dev(?![a-z])|game ?dev|research|startup|founder|(?<![a-z])CEO|(?<![a-z])LLMs?(?![a-z])|machine learning|(?<![a-z])ML(?![a-z])|news|marketer|consult|v ?tuber|vライバー|ブイチューバー|产品经理|程序员|工程师|开发|开发者|研究员|创业|科技|资讯|教程|개발자|엔지니어|버튜버/iu;
 const FAN = new RegExp(`${AI}[^\\n]{0,8}(?:が?好き(?!な方|と繋)|見る|を?見て|リポスト|紹介|まとめ|情報|鑑賞|收藏|推荐)|(?:love|like|enjoy|collect(?:ing)?|follow(?:ing)?) (?:seeing |looking at )?${AI}`, 'iu');
+/** 简介里有画画、接稿、同人创作的字眼 */
+export const looksArtish = (s: string) => ARTISH.test(normalize(s)) || /(?<![a-z])(?:my art(?:works?)?|i draw|draw(?:ing|s)?|art(?![a-z])|oc(?![a-z])|fa(?![a-z]))|お絵|おえかき|かく|漫画|絵|画画|绘画|繪|创作|創作|🎨/i.test(s);
 /** 只是爱看、关注别人的 AI 图 */
 export const isFanBio = (s: string) => FAN.test(normalize(s));
 /** 昵称里有没有说到 AI。反对 AI 的、名字本来就叫 Ai / Niji / Lora 的不算 */

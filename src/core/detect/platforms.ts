@@ -32,6 +32,9 @@ const CLIENT = /描いて(?:もら|いただ|頂|下さ|くださ)|書いて(?:�
 const VENUE = /(?<![a-z])(?:skeb|vgen)(?![a-z])|pixiv ?(?:リクエスト|requests?)/iu;
 const DELIVER = /納品し|納品(?:完了|物|イラスト|です)|描きました|描かせて|(?:ご依頼|リクエスト)(?:を|で)?(?:いただ|頂|ありがと)|ご依頼(?:品|絵|イラスト)|commission(?:ed)? for|(?:finished|completed|delivered)[^\n]{0,20}commission|(?:交稿|完稿)/iu;
 
+/** 简介说的是找人画，不是自己接稿 */
+export const isClientBio = (bio: string) => CLIENT.test(bio);
+
 export const deliveredOn = (text: string): string | null =>
   VENUE.test(text) && DELIVER.test(text) && !CLIENT.test(text) ? VENUE.exec(text)![0] : null;
 

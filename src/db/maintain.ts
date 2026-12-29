@@ -75,7 +75,7 @@ const count = z.number().int().nonnegative();
 /** 这几项是联网核对、翻页读来的，本机算不回来，要跟着备份走 */
 const learned = {
   pixiv: z.object({ id, total: count, checked: count, ai: count, nonAi: count, early: count, at: z.number() }).nullish().catch(null),
-  fans: z.object({ ids, n: count, artists: count, points: z.number().nonnegative(), at: z.number() }).nullish().catch(null),
+  fans: z.object({ ids, n: count, artists: count, points: z.number().nonnegative(), at: z.number(), who: z.record(z.string(), z.number()).optional() }).nullish().catch(null),
   known: z.object({ viewer: z.string().regex(/^[a-z0-9_]{1,15}$/), ids, artists: ids, at: z.number() }).nullish().catch(null),
 };
 const userRow = userSchema.omit({ viewerFollows: true, followsViewer: true, blocking: true, muting: true }).extend({ firstSeen: z.number(), lastSeen: z.number(), previousHandles: z.array(z.string().max(15)).max(10), ...learned });

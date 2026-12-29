@@ -254,12 +254,13 @@ export function createService(db: AppDb) {
         if (!u || u.handleLower === v) continue;
         if (b.list.known) {
           if (!v) continue;
-          const known = await readKnown(db, v, [...new Set([...(u.known?.viewer === v ? u.known.ids : []), ...b.list.ids])], now);
-          if (u.known?.viewer !== v || known.ids.length !== u.known.ids.length || known.artists.length !== u.known.artists.length) { await db.users.update(u.id, { known }); r.changed.add(u.id); }
+          const known = await readKnown(db, v, [...new Set([...b.list.ids, ...(u.known?.viewer === v ? u.known.ids : [])])], now);
+          if (u.known?.viewer !== v || known.ids.join() !== u.known.ids.join() || known.artists.join() !== u.known.artists.join()) { await db.users.update(u.id, { known }); r.changed.add(u.id); }
           continue;
         }
-        const fans = await readFans(db, [...new Set([...(u.fans?.ids ?? []), ...b.list.ids])], now);
-        if (fans && (fans.n !== u.fans?.n || fans.points !== u.fans.points)) { await db.users.update(u.id, { fans }); r.changed.add(u.id); }
+        // 新读到的排前面：名单满 300 位后，新的关注者也进得来，最早的被挤掉
+        const fans = await readFans(db, [...new Set([...b.list.ids, ...(u.fans?.ids ?? [])])], now);
+        if (fans && (fans.n !== u.fans?.n || fans.points !== u.fans.points || fans.ids.join() !== u.fans.ids.join() || !u.fans.who)) { await db.users.update(u.id, { fans }); r.changed.add(u.id); }
       }
       const done = await judge([...r.changed]);
       const visiting = typeof msg.visiting === 'string' ? msg.visiting : null;

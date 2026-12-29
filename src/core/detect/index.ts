@@ -14,7 +14,7 @@ export { briefOf } from './brief';
 export { platformsOf } from './platforms';
 export { mediaRate, BUILTIN_RULES };
 
-export const ENGINE_VERSION = 26;
+export const ENGINE_VERSION = 27;
 
 const DAY = 864e5;
 /** Stable Diffusion 公开发布 */
@@ -103,8 +103,8 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
   const px = d.pixiv;
   if (px && px.checked > 0) {
     const of = `抽查 Pixiv 上 ${px.checked} 件作品（共 ${px.total} 件）`;
-    // 一两件可能只是试着玩，不足以给整个人定论
-    if (px.ai >= 1 && px.ai / px.checked >= 0.5) add('pixiv.ai', px.ai >= 3 ? 100 : px.ai === 2 ? 70 : 45, px.ai >= 3 ? 'decisive' : px.ai === 2 ? 'strong' : 'medium', `${of}，${px.ai} 件由作者自己标为 AI 生成`, undefined, px.at);
+    // 是作者自己填的标注，两件以上、占一半就定论；只查到一件时留一点余地
+    if (px.ai >= 1 && px.ai / px.checked >= 0.5) add('pixiv.ai', px.ai >= 2 ? 100 : 70, px.ai >= 2 ? 'decisive' : 'strong', `${of}，${px.ai} 件由作者自己标为 AI 生成`, undefined, px.at);
     else if (px.ai >= 2) add('pixiv.mixed', 70, 'strong', `${of}，${px.ai} 件由作者标为 AI 生成`, undefined, px.at);
     else if (px.nonAi >= 3 && px.nonAi / px.checked >= 0.5) add('pixiv.non_ai', px.nonAi >= 10 ? 45 : 30, 'medium', `${of}，${px.nonAi} 件由作者标为不是 AI`, undefined, px.at);
     // 只有一小部分标了 AI 的，早年的作品照样算数
@@ -172,7 +172,7 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
   }
 
   // ---- 图片尺寸 ----
-  let sized = 0, gen = 0, example = '';
+  let sized = 0, gen = 0, example = '', areaImages = 0;
   /** 每一档固定面积各有哪些图，横竖算同一种 */
   const tiers = new Map<number, string[]>();
   // 同一张图反复发只算一次
@@ -195,6 +195,7 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
     // 多种长宽比、同一个像素总数：几乎只会是模型出图。仍只判疑似，等别的证据来确认
     const area = [...tiers.values()].find((l) => l.length >= 5 && new Set(l).size >= 3);
     if (many && area) {
+      areaImages = area.length;
       add('dimensions.generator', 70, 'strong', `${area.length} 张原创图长宽比不同，总像素却几乎一样，是模型按固定面积出图的特征，例如 ${[...new Set(area)].slice(0, 3).join('、')}`, genTweets);
     } else add('dimensions.generator', many ? 45 : 30, 'medium', `${sized} 张原创图中有 ${gen} 张（${pct(gen / sized)}）是 AI 出图的尺寸或比例，例如 ${example}`, genTweets);
   }
@@ -278,9 +279,12 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
   const fans = d.fans;
   if (fans && fans.n >= 15) {
     // 可信画师和你认识的画师另外算，这里扣掉
-    const inFans = new Set(fans.ids), dup = [...new Set([...tf.map((l) => l.id), ...mine])].filter((x) => inFans.has(x)).length, artists = Math.max(0, fans.artists - dup);
+    const counted = [...new Set([...tf.map((l) => l.id), ...mine])];
+    // 有名单就按人扣，扣的是他实际占的分量；旧记录没有名单，只能按出现过就扣
+    const inFans = new Set(fans.ids), hits = fans.who ? counted.filter((x) => x in fans.who!) : counted.filter((x) => inFans.has(x));
+    const artists = Math.max(0, fans.artists - hits.length), left = fans.points - (fans.who ? hits.reduce((a, x) => a + fans.who![x]!, 0) : hits.length * 1.5);
     const art = artists / fans.n, of = `抽看关注此人的 ${fans.n} 位`;
-    const many = art >= 0.3 || fans.points - dup * 1.5 >= 6;
+    const many = art >= 0.3 || left >= 6;
     if (artists >= 3 && art >= 0.12) add('social.fans_artists', many ? 25 : 15, many ? 'medium' : 'weak', `${of}，其中 ${artists} 位（${pct(art)}）是接稿或反 AI 的画师`, undefined, fans.at);
   }
   // 你关注的画师里有谁也关注了此人。这些人你挑过一遍，比陌生关注者可信。已设为可信画师的上面算过，不重复
@@ -384,12 +388,13 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
   let { classification, aiScore, humanScore } = conclude(evidence, s, quiet);
   if (m && classification !== byRules.classification && (classification === 'ai' || classification === 'mixed')
     && !evidence.some((e) => isDirect(e) && e.source !== 'model')) classification = 'suspected_ai';
-  // 直接证据只有尺寸时最多疑似，产量不能帮它定论。文字模型看到的尺寸统计和规则是同一份，不算印证；看过图的才算
+  // 直接证据只有尺寸时最多疑似，产量不能帮它定论。文字模型看到的尺寸统计和规则是同一份，不算印证；看过图的才算。
+  // 例外：10 张以上、长宽比各异而总像素相同，这种指纹真人画布凑不出来（用户图库 8587 张非 AI 图里没有一位画师以它为主），加上高产就够定论
   const direct = evidence.filter((e) => isDirect(e) && (e.source !== 'model' || m?.usedVision));
-  if (classification === 'ai' && direct.length && direct.every((e) => e.code === 'dimensions.generator')) { classification = 'suspected_ai'; if (byRules.classification === 'ai') byRules.classification = 'suspected_ai'; }
-  // 反过来也一样：没有别的手绘证据时，模型单独不能把人判成手绘；没看图的模型也不能把规则的疑似抹掉。简介里可以写话哄模型
+  if (classification === 'ai' && areaImages < 10 && direct.length && direct.every((e) => e.code === 'dimensions.generator')) { classification = 'suspected_ai'; if (byRules.classification === 'ai') byRules.classification = 'suspected_ai'; }
+  // 没看图的模型手里只有简介和统计，规则都读过了：它单独不能把人判成手绘，也不能把规则的疑似抹掉。看过图的模型算新证据，可以
   const ownHuman = evidence.reduce((a, e) => a + (e.side === 'human' && e.source !== 'model' ? e.weight : 0), 0);
-  if (m && classification !== byRules.classification && ((classification === 'human' && ownHuman < 15) || (classification === 'unknown' && ['ai', 'suspected_ai', 'mixed'].includes(byRules.classification) && !m.usedVision && ownHuman < 15))) classification = byRules.classification;
+  if (m && classification !== byRules.classification && ((classification === 'human' && !m.usedVision && ownHuman < 15) || (classification === 'unknown' && ['ai', 'suspected_ai', 'mixed'].includes(byRules.classification) && !m.usedVision && ownHuman < 15))) classification = byRules.classification;
   if (m && classification === 'unknown' && (m.classification === 'non_artist' || m.classification === 'reposter')
     // 只见过一两条就说不是画师，太草率
     && seen + reposts >= 5 && !creativeSigns(d).any && s.ruleWeights['model.other'] !== 0) classification = m.classification;

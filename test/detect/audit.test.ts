@@ -46,7 +46,10 @@ describe('Pixiv 部分作品标 AI', () => {
 
 describe('尺寸要别的直接证据才能定论', () => {
   const S = [[1448, 1086], [1122, 1402], [948, 1659], [1672, 941], [1254, 1254]] as const;
-  it('固定面积加高产：仍是疑似', () => { const v = run({ tweets: times(50, (i) => tweet({ w: S[i % 5]![0], h: S[i % 5]![1], createdAt: NOW - (i % 25) * DAY })) }); expect(v.aiScore).toBeGreaterThanOrEqual(80); expect(v.classification).toBe('suspected_ai'); });
+  const posts = (n: number, filler = 0) => [...times(n, (i) => tweet({ w: S[i % 5]![0], h: S[i % 5]![1], createdAt: NOW - (i % 25) * DAY })), ...times(filler, (i) => tweet({ w: 1024, h: 1024, createdAt: NOW - (i % 25) * DAY }))];
+  it('固定面积只有几张，加上高产：仍是疑似', () => { const v = run({ tweets: posts(8, 42) }); expect(v.aiScore).toBeGreaterThanOrEqual(80); expect(v.classification).toBe('suspected_ai'); });
+  it('固定面积 10 张以上，加上高产：判 AI', () => expect(run({ tweets: posts(50) }).classification).toBe('ai'));
+  it('普通出图比例再多、再高产：仍是疑似', () => expect(run({ tweets: times(50, (i) => tweet({ w: 832, h: 1216, createdAt: NOW - (i % 25) * DAY })) }).classification).toBe('suspected_ai'));
   it('导出成 2048 的横幅不算', () => expect(codes(run({ tweets: [[2048, 1024], [2048, 768], [2048, 512], [2048, 1024], [2048, 768]].map(([w, h]) => tweet({ w, h })) }))).not.toContain('dimensions.generator'));
 });
 
@@ -58,10 +61,17 @@ describe('告诉模型昵称是否提到 AI', () => {
 
 describe('模型单独不能洗白', () => {
   const says = (p: object) => model({ classification: 'human', aiScore: 0, humanScore: 100, usedVision: false, ...p });
-  it('没有别的手绘证据：不判手绘', () => expect(run({ tweets: times(6, () => tweet()), model: says({}) }).classification).toBe('unknown'));
+  it('没看图的模型、又没有别的手绘证据：不判手绘；看过图的可以', () => { const tweets = times(6, () => tweet()); expect(run({ tweets, model: says({}) }).classification).toBe('unknown'); expect(run({ tweets, model: says({ usedVision: true }) }).classification).toBe('human'); });
   it('规则已判疑似，没看图的模型抹不掉；看过图的可以打成未知', () => {
     const tweets = times(6, () => tweet({ w: 832, h: 1216 }));
     expect(run({ tweets, model: says({}) }).classification).toBe('suspected_ai'); expect(run({ tweets, model: says({ usedVision: true }) }).classification).toBe('unknown');
   });
   it('本来就有手绘证据：模型可以帮着定论', () => expect(run({ user: { bio: '絵を描く人。AI学習禁止' }, tweets: times(6, () => tweet()), model: says({}) }).classification).toBe('human'));
+});
+
+it('关注者抽样去重按人扣：没算作画师的人不会被多扣', () => {
+  const ids = ['a', 'b', 'c', 'd', ...times(16, (i) => `x${i}`)];
+  // a 是你认识的，但在抽样里没算作画师；b、c、d 才是
+  const v = run({ known: { viewer: 'me', ids: ['a'], artists: ['a'], at: NOW }, fans: { ids, n: 20, artists: 3, points: 3, at: NOW, who: { b: 1, c: 1, d: 1 } } });
+  expect(codes(v)).toContain('social.fans_artists');
 });

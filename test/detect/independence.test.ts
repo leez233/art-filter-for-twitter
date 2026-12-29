@@ -20,8 +20,8 @@ describe('同一份证据不重复算', () => {
   });
 });
 
-describe('Pixiv 样本太少不定论', () => {
-  it.each([[1, 1, 'suspected_ai'], [2, 1, 'suspected_ai'], [2, 2, 'suspected_ai'], [3, 3, 'ai'], [20, 10, 'ai']] as const)('抽查 %i 件、%i 件标为 AI：%s', (checked, ai, c) => expect(run({ pixiv: px(checked, ai) }).classification).toBe(c));
+describe('Pixiv 只查到一件时不定论', () => {
+  it.each([[1, 1, 'suspected_ai'], [2, 1, 'suspected_ai'], [2, 2, 'ai'], [3, 3, 'ai'], [20, 10, 'ai']] as const)('抽查 %i 件、%i 件标为 AI：%s', (checked, ai, c) => expect(run({ pixiv: px(checked, ai) }).classification).toBe(c));
 });
 
 describe('固定面积要在同一档里', () => {

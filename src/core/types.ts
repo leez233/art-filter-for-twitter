@@ -175,7 +175,7 @@ export interface ModelResult {
 export interface PixivCheck { id: string; total: number; checked: number; ai: number; nonAi: number; early: number; at: number }
 
 /** 关注此人的抽样。ids 只用来累计去重 */
-export interface Fans { ids: string[]; n: number; artists: number; /** 按分量加起来的人数 */ points: number; at: number }
+export interface Fans { ids: string[]; n: number; artists: number; /** 按分量加起来的人数 */ points: number; at: number; /** 算作画师的是谁、各占多少分量，去重时按人扣。0.6.5 之前的记录没有 */ who?: Record<string, number> }
 /** 你关注的人里，有谁也关注了此人。换了登录账号就不作数 */
 export interface Known { viewer: string; ids: string[]; artists: string[]; at: number }
 export interface Override {

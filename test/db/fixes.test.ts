@@ -46,3 +46,30 @@ it('换了 Pixiv 链接，旧账号的核对结果作废；只是撤掉链接则
   expect(await at(['https://www.pixiv.net/users/111'])).toMatchObject({ id: '111' });
   expect(await at([])).toMatchObject({ id: '111' });
 });
+
+describe('谁算画师、转发了什么', () => {
+  const rec = (id: string, p: object = {}) => { const { viewerFollows: _a, followsViewer: _b, blocking: _c, muting: _d, ...u } = user({ id, handle: 'h' + id, ...p }); return { ...u, handleLower: 'h' + id, firstSeen: T0, lastSeen: T0, previousHandles: [], lastSnapshot: null, model: null }; };
+  it('Skeb 委托人不算画师；只反对 AI、看不出画不画的算半个', async () => {
+    const { readFans } = await import('@/background/fans');
+    await db.users.bulkPut([rec('1', { bio: 'AI学習禁止' }), rec('2', { bio: 'No AI' }), rec('3', { bio: 'Skebで描いてもらいました', links: ['https://skeb.jp/@someone'] }), rec('4', { bio: '絵描き。AI学習禁止' }), rec('5', { bio: 'ご依頼はSkebへ', links: ['https://skeb.jp/@me'] }), rec('6', { bio: 'No AI', links: ['https://www.pixiv.net/users/9'] })]);
+    const f = (await readFans(db, ['1', '2', '3', '4', '5', '6'], T0))!;
+    expect(Object.keys(f.who!).sort()).toEqual(['1', '2', '4', '5', '6']); expect([f.who!['1'], f.who!['4'], f.who!['5']]).toEqual([0.5, 1, 1]);
+  });
+  it('名单满了以后，新读到的关注者排在前面', async () => {
+    const { readFans } = await import('@/background/fans');
+    const old = Array.from({ length: 300 }, (_, i) => String(1000 + i));
+    await db.users.bulkPut([...old.slice(0, 3), '7'].map((id) => rec(id)));
+    expect((await readFans(db, [...new Set(['7', ...old])], T0))!.ids).toContain('7');
+  });
+  it('可信画师转发的公告不算认可，转发的图才算', async () => {
+    await db.users.bulkPut([rec('1'), rec('2')]); await db.trusted_artists.put({ userId: '2', handle: 'h2', note: '', at: T0 });
+    const post = (id: string, p: Partial<XTweet>) => ({ ...tweet(), id, authorId: '1', mediaKeys: [], seenAt: T0, ...p });
+    await db.tweets.bulkPut([post('a', { media: [] }), post('b', {}), post('ra', { authorId: '2', isRetweet: true, refTweetId: 'a', refAuthorId: '1', media: [] }), post('rb', { authorId: '2', isRetweet: true, refTweetId: 'b', refAuthorId: '1', media: [] }), post('rc', { authorId: '2', isRetweet: true, refTweetId: 'gone', refAuthorId: '1', media: [] })]);
+    await db.relationships.bulkPut(['ra', 'rb', 'rc'].map((tweetId) => ({ from: '2', to: '1', kind: 'retweet' as const, tweetId, at: T0 })));
+    expect((await loadDossiers(db, ['1'], 'me', T0)).get('1')!.social.trustedRetweeters).toMatchObject([{ id: '2', count: 2 }]);
+  });
+  it('抽样超过一年不作数', async () => {
+    await db.users.put({ ...rec('1'), fans: { ids: ['2'], n: 20, artists: 5, points: 5, at: T0 - 400 * 864e5 } });
+    expect((await loadDossiers(db, ['1'], 'me', T0)).get('1')!.fans).toBeNull();
+  });
+});
