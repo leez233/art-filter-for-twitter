@@ -10,7 +10,22 @@ const TOUCH_GAP = HOUR;
 
 const identity = (u: Pick<XUser, 'handle' | 'name' | 'bio' | 'website' | 'links' | 'createdAt' | 'professional' | 'communities' | 'location'>) =>
   JSON.stringify([u.handle, u.name, u.bio, u.website, u.links, u.createdAt, u.professional, u.communities ?? null, u.location ?? null]);
-const richer = (a: XTweet, b: XTweet) => (a.aiDisclosed === null && b.aiDisclosed !== null) || (!a.aiDisclosed && b.aiDisclosed === true) || b.media.length > a.media.length || (b.likes !== null && b.likes > (a.likes ?? -1) * 1.2 + 5) || b.text.length > a.text.length;
+/** 各渠道读到的完整程度不同：空的不覆盖已有的，正文和图片取更全的那份 */
+export function mergeTweet(a: XTweet, b: XTweet): XTweet {
+  const old = new Map(a.media.map((m) => [m.key, m])), add = new Map(b.media.map((m) => [m.key, m]));
+  const media = (b.media.length >= a.media.length ? b.media : a.media).map(({ key }) => {
+    const x = old.get(key), y = add.get(key);
+    return x && y ? { ...y, width: y.width ?? x.width, height: y.height ?? x.height, alt: y.alt ?? x.alt } : (y ?? x)!;
+  });
+  const said = b.aiDisclosed !== null ? b : a, words = b.text.length >= a.text.length ? b : a;
+  return {
+    ...b, media, text: words.text, hashtags: words.hashtags, links: words.links, aiDisclosed: said.aiDisclosed, aiSource: said.aiSource,
+    createdAt: b.createdAt ?? a.createdAt, lang: b.lang ?? a.lang, likes: b.likes ?? a.likes, views: b.views ?? a.views, refTweetId: b.refTweetId ?? a.refTweetId, refAuthorId: b.refAuthorId ?? a.refAuthorId,
+  };
+}
+/** 影响判断的内容。图片网址、浏览数变了不算 */
+const substance = (t: XTweet) => JSON.stringify([t.text, t.hashtags, t.links, t.aiDisclosed, t.aiSource, t.createdAt, t.refAuthorId, t.media.map((m) => [m.key, m.width, m.height])]);
+const richer = (a: XTweet, b: XTweet) => substance(a) !== substance(b) || (b.likes !== null && b.likes > (a.likes ?? -1) * 1.2 + 5);
 
 export interface IngestResult {
   /** 这批里出现过的作者 */
@@ -25,7 +40,7 @@ export async function ingest(db: AppDb, viewer: string | null, batches: CaptureB
   const tweets = new Map<string, XTweet>();
   for (const b of batches) {
     for (const u of b.users) users.set(u.id, users.has(u.id) ? mergeUser(users.get(u.id)!, u) : u);
-    for (const t of b.tweets) { const old = tweets.get(t.id); if (!old || richer(old, t)) tweets.set(t.id, t); }
+    for (const t of b.tweets) { const old = tweets.get(t.id); tweets.set(t.id, old ? mergeTweet(old, t) : t); }
   }
   const edges = batches.flatMap((b) => b.edges);
   const changed = new Set<string>();
@@ -65,7 +80,10 @@ export async function ingest(db: AppDb, viewer: string | null, batches: CaptureB
 
     const tw = [...tweets.values()];
     const known = await db.tweets.bulkGet(tw.map((t) => t.id));
-    const fresh: TweetRecord[] = tw.flatMap((t, i) => (known[i] && !richer(known[i]!, t) ? [] : [{ ...t, mediaKeys: t.media.map((m) => m.key), seenAt: known[i]?.seenAt ?? now }]));
+    const fresh: TweetRecord[] = tw.flatMap((raw, i) => {
+      const old = known[i], t = old ? mergeTweet(old, raw) : raw;
+      return old && !richer(old, t) ? [] : [{ ...t, mediaKeys: t.media.map((m) => m.key), seenAt: old?.seenAt ?? now }];
+    });
     await db.tweets.bulkPut(fresh);
     for (const t of fresh) changed.add(t.authorId);
 
@@ -87,9 +105,11 @@ export async function ingest(db: AppDb, viewer: string | null, batches: CaptureB
       const u = put.find((x) => x.handleLower === p.handleLower)!;
       if (p.target === 'trusted') await db.trusted_artists.put({ userId: u.id, handle: u.handle, note: '导入', at: p.at });
       if (p.target === 'trusted') await db.trust_skip.delete(u.id);
-      if (!(await db.manual_overrides.get(['global', u.id]))) await db.manual_overrides.put({ scope: 'global', userId: u.id, handle: u.handle, classification: p.target === 'ai' ? 'ai' : 'human', note: '导入', at: p.at });
+      // 可信只是可信，不顺带指定成手绘，否则移出可信后还锁着
+      if (p.target !== 'trusted' && !(await db.manual_overrides.get(['global', u.id]))) await db.manual_overrides.put({ scope: 'global', userId: u.id, handle: u.handle, classification: p.target === 'ai' ? 'ai' : 'human', note: '导入', at: p.at });
       await db.pending_list.delete([p.handleLower, p.target]);
       changed.add(u.id);
+      if (p.target === 'trusted') for (const e of await db.relationships.where('from').equals(u.id).toArray()) changed.add(e.to);
     }
   });
   return { seen: list(users, tweets), changed };

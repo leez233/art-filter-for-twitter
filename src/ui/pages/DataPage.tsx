@@ -12,11 +12,14 @@ export function DataPage({
   lang,
   onPatch,
   onNotify,
+  onReload,
 }: {
   settings: Settings;
   lang: Lang;
   onPatch: (p: Partial<Settings>) => Promise<Settings>;
   onNotify: (msg: string, kind?: 'info' | 'error') => void;
+  /** 导入会连设置一起换，页面上的旧设置要重读，否则下次改动会把它写回去 */
+  onReload: () => Promise<void>;
 }) {
   const m = getMessages(lang);
   const [includeTweets, setIncludeTweets] = useState(false);
@@ -63,6 +66,7 @@ export function DataPage({
       const res = await uiApi.importData(importJson, mode);
       setImportJson('');
       setConfirmReplace(false);
+      await onReload();
       onNotify(formatTemplate(m.trusted.importDone, res), 'info');
     } catch (err) {
       onNotify(errorMessage(err), 'error');

@@ -14,7 +14,7 @@ const SELF = re([
   `(?:generated|made|created?|drawn) (?:by|with|using|in) (?:${TOOL}|${AI})`,
   `(?:イラスト|画像|作品|絵|アート)[はも][^\\n]{0,8}${AI}(?:生成|加筆|製|で|です|アート|イラスト|を使)`,
   `${AI}生成(?:です|イラスト|画像を)`,
-  `${AI}(?:イラスト|いらすと|絵|画像|作品|アート|图|圖|绘画|繪圖|绘图)(?:(?!より|が溢)[^\\n]){0,10}(?:投稿|垂れ流|作っ|作成|制作|描[いき]|置き?場|垢|アカウント|クリエイター|初心者|生成して|あげ|上げ|届け|中心に|メインに|創作活動)`,
+  `${AI}(?:イラスト|いらすと|絵|画像|作品|アート|图|圖|绘画|繪圖|绘图)(?:(?!より|が溢)[^\\n]){0,10}(?:投稿|垂れ流|作っ|作成|制作|(?<!手)描[いき]|置き?場|垢|アカウント|クリエイター|初心者|生成して|あげ|上げ|届け|中心に|メインに|創作活動)`,
   `${AI}(?:の)?(?:女の子|娘|キャラ|彼女|美女)(?:たち)?を[^\\n]{0,6}(?:作|生成|描|投稿)`,
   `(?:illustrations?|images?|works?|art|pictures?) (?:are|is|were) (?:all )?${AI}`, `${AI} (?:illustrations?|images?|art) (?:was|were|is|are) (?:generated|made|created)`,
   `(?:make|made|making|post|posting|draw|drawing) (?:\\w+ )?${AI} (?:art(?!ic)|slop|illust|images?|pictures?|girls?)`,
@@ -42,7 +42,8 @@ const LABEL = re([
   `${AI}[- ]gen(?:erate)?(?![a-z])`, `${AI} (?:\\w+ ){1,2}art(?![a-z])`,
   `${AI}(?!以外|学習|学习|関連|の擬人化)(?:による|[^\\n、,/・|+×&ぁ-ん-]{0,6})${ART}`,
 ]);
-const LABEL_TAIL = /^(?:s|图|圖|画|畫|스트|師|家|作家|創作|创作|集|中心|メイン|用|垢|好き|作品|作り|制作|製作|投稿|始め|練習|[をも]|[とや]手.*|で(?:遊|す)|だけ|と動画|や動画| ?(?:gallery|creator|artist|illustrator|works?|account|archive|beginner|enthusiast|lover|only|posts?|and|by|with|who|inspired|おじさん|올|그))*(?:$|[\s\p{P}\p{S}]*$|\s*[\p{P}\p{S}]|\s+(?=[^\sA-Za-z])|を[^\s]{0,8}(?:て|ま))/iu;
+/** 各分支不能重叠（works 只能拆成 work+s 一种），否则别人写一段特定文字就能让后台卡死 */
+const LABEL_TAIL = /^(?:s|图|圖|画|畫|스트|師|家|作家|創作|创作|集|中心|メイン|用|垢|好き|作品|作り|制作|製作|投稿|始め|練習|[をも]|[とや]手(?:描き?|绘|繪|書き)(?!は)(?:の?(?:両方|併用|混合))?|で(?:遊|す)|だけ|と動画|や動画| ?(?:gallery|creator|artist|illustrator|work|account|archive|beginner|enthusiast|lover|only|post|and|by|with|who|inspired|おじさん|올|그)){0,12}(?:$|[\s\p{P}\p{S}]*$|\s*[\p{P}\p{S}]|\s+(?=[^\sA-Za-z])|を[^\s]{0,8}(?:て|ま))/iu;
 const NEG_HEAD = /(?<![a-z])(?:not?|never|nope|without|stolen|stop|than|versus|vs|about|against|sued?|fed|scraped|fighting|after|before)(?![a-z])|n't|>|没|沒|看不起|反感|厌恶|厭惡|吐槽|元$|元(?=AI)|妻が|夫が|友達が|勿|抄袭|抄襲|看到/iu;
 const claimIn = (c: string): string => {
   const how = METHOD.exec(c);
@@ -71,8 +72,8 @@ const WEAK = new RegExp('(?<![A-Za-z])(?:AI|ai)(?![A-Za-z])|AIGC|[Gg]en ?AI|[Gg]
 
 /** 「AI が苦手な方はブロックを」是 AI 作者的客套话，不能当成反对 AI */
 const COURTESY = new RegExp([
-  `${AI}[- ]?(?:art )?haters?[^\\n。.]{0,20}`, `(?:アンチ|反)${AI}[^\\n。]{0,3}(?:の方|な方|の人)[^\\n。]{0,24}`,
-  `(?:${AI}[^\\n。、,]{0,14})?(?:苦手|嫌い|否定|ダメ|无法接受|不喜欢|不喜歡|싫)[^\\n。]{0,3}(?:な|の|は|である)?(?:方|人|かた|ひと|派|请|請|분)[^\\n。]{0,24}`,
+  `${AI}[- ]?(?:art )?haters(?![a-z])[^\\n。.]{0,20}`, `(?:アンチ|反)${AI}[^\\n。]{0,3}(?:の方|な方|の人)(?!です|だ)[^\\n。]{0,24}`,
+  `(?:${AI}[^\\n。、,]{0,14})?(?:苦手|嫌い|否定|ダメ|无法接受|不喜欢|不喜歡|싫)[^\\n。]{0,3}(?:な|の|は|である)?(?:方|人|かた|ひと|派|请|請|분)(?!です|だ)[^\\n。]{0,24}`,
   `(?:if you|those who|people who)[^\\n。]{0,14}(?:do(?:n.?t| not) (?:like|enjoy)|dislike|hate|are not into)[^\\n。]{0,8}${AI}(?: ?-?(?:art|generated|images?|illustrations?))*[^\\n。]{0,30}`,
   `(?:block|mute)[^\\n。]{0,12} if you[^\\n。]{0,14}(?:like|hate|dislike)[^\\n。]{0,8}${AI}(?: ?-?(?:art|generated|images?|illustrations?))*`,
   `(?:不喜欢|不喜歡|讨厌|討厭|介意)\\s?${AI}[^\\n。]{0,6}(?:请|請|勿|可)[^\\n。]{0,10}`,
@@ -92,6 +93,7 @@ const TRAIN = re([
   `(?:禁止|無断|无断|無斷|勿|不得)[^\\n]{0,14}${AI}`,
 ]);
 const OPPOSE = re([
+  `${AI}[^\\n]{0,10}(?:苦手|無理(?!の)|地雷|ミュート|否定派|避雷|拉黑|绕道|繞道|(?<![a-z])(?:muted|gross|hater)(?![a-z]))`, `アンチ${AI}`,
   '禁 ?AI(?! ?(?:学|訓|训))', 'no[t]? gen(?:erative)? ?ai', '(?<![a-z])no[t]?\\s?[- ]?(?:an? )?AI(?![a-z]| ?(?:training|learning))', 'non[- ]?AI(?![a-z])', `(?:without|zero|against|hate|fuck|stop|ban|anti|0%)[- ]?(?:any |the use of |using |generative |gen )?${AI}`,
   `${AI}[- ]?(?:free|なし|無し|ナシ|不使用|未使用|勿扰|勿擾|勿入|滚|아님|아닙니다|금지|사절|불가|使用なし|使用無し|사용 ?안|無断使用)`, `${AI}[^\\n]{0,10}(?:无关|無關|無関係|無縁|아닙|아니)`,
   `(?:不要|请勿|請勿|禁止|拒绝|拒絕|拒收|反对|反對|抵制|讨厌|討厭|像|不使用|不用|不接|不收|不画|不畫|不是|没有用|沒有用|无|無|非|零|反)\\s?(?:任何|生成式?|使用|用)?\\s?${AI}(?!\\s?${LEARN})`,
@@ -115,6 +117,11 @@ const NO_HAND = /(?:加筆|手描き)(?:なし|無し|は?(?:でき|出来|し)(
 const SOMETIMES = new RegExp(`(?:時折|時々|たまに|ときどき|偶尔|偶爾|有时|有時|sometimes|occasional(?:ly)?|가끔)[^\\n。/]{0,16}${AI}`, 'iu');
 const TECH = /エンジニア|プログラマ|プログラミング|開発|研究|博士|機械学習|データサイエン|コンサル|ニュース|情報発信|解説|株式|投資|経営|代表取締役|engineer|developer|(?<![a-z])dev(?![a-z])|game ?dev|research|startup|founder|(?<![a-z])CEO|(?<![a-z])LLMs?(?![a-z])|machine learning|(?<![a-z])ML(?![a-z])|news|marketer|consult|v ?tuber|vライバー|ブイチューバー|产品经理|程序员|工程师|开发|开发者|研究员|创业|科技|资讯|教程|개발자|엔지니어|버튜버/iu;
 const FAN = new RegExp(`${AI}[^\\n]{0,8}(?:が?好き(?!な方|と繋)|見る|を?見て|リポスト|紹介|まとめ|情報|鑑賞|收藏|推荐)|(?:love|like|enjoy|collect(?:ing)?|follow(?:ing)?) (?:seeing |looking at )?${AI}`, 'iu');
+/** 只是爱看、关注别人的 AI 图 */
+export const isFanBio = (s: string) => FAN.test(normalize(s));
+/** 昵称里有没有说到 AI。反对 AI 的、名字本来就叫 Ai / Niji / Lora 的不算 */
+export const nameMentionsAi = (name: string, words: RegExp) =>
+  readAiTalk('', name)?.kind !== 'anti' && words.test(normalize(name).replace(/(?<![A-Za-z])(?:Ai|Nai|nai|Niji|Lora)(?![A-Za-z])(?! ?(?:art|illust|journey|diffusion))/g, ' '));
 /** 科技、资讯类账号常谈 AI，挂着约稿链接也不当画师 */
 export const isTechBio = (s: string) => TECH.test(normalize(s));
 const ARTISH = /约稿|約稿|接稿|稿件|商稿|コミッション|ご依頼|お仕事募集|commission|comms(?![a-z])|커미션|ko-?fi|skeb|vgen|イラスト|絵|描|pixiv|patreon|fanbox|fantia|二次創作|二创|アニメ|美少女|キャラ|女の子|kawaii|waifu|anime|fan ?art|illust|artist|画师|畫師|插画|同人|原神|アークナイツ|ブルアカ|ウマ娘|그림|일러/iu;
@@ -133,6 +140,13 @@ export const normalize = (s: string) => s.normalize('NFKC').replace(/https?:\/\/
 /** 人名、角色名里的 Ai：Ai Hoshino、Ai-chan、Kizuna AI */
 const PERSON = /(?<![A-Za-z])Ai(?= (?!Art|Illust|Gen|Imag|Pic|Girl|Anim|Waifu|Creat|Model)[A-Z][a-z])|(?<![A-Za-z])(?:Ai|AI)(?![A-Za-z])(?=[- ]?(?:chan|san|sama|ちゃん|さん|様))|(?:[Kk]izuna|キズナ) ?A[Ii](?![A-Za-z])/gu;
 
+/** 姓在前的人名：Hoshino Ai art。只认能按罗马音拼出来、又不是常用词的 */
+const NAMED = /(?<![A-Za-z])([A-Z][a-z]{3,}) Ai(?![A-Za-z])/g;
+const ROMAJI = /^(?:(?:sh|ch|ts|[kgnhbpmr]y|[kgsztdnhbpmyrwjf])?[aiueo]|n)+$/i;
+const COMMON_WORD = /^(?:anime|made|some|hentai|more|nude|here|image|game|home|fake|make|waifu|kawaii|share|same|mine|hate|date|note|neko|open|person|human|japanese)$/i;
+/** 小写的 nai、名字 Nai 不是 NovelAI；后面跟着版本号的才是 */
+const NAI_WORD = /(?<![A-Za-z])[Nn]ai(?![A-Za-z])(?! ?(?:diffusion|v?\d))/g;
+
 /** 粗筛，绝大多数文字到这里就结束 */
 const MAYBE = /ai|al[- ]generated|diffusion|journey|ジャーニー|comfy|sdxl|sd ?forge/i;
 
@@ -140,7 +154,8 @@ export function readAiTalk(raw: string, nameRaw = ''): AiTalk {
   const name = normalize(nameRaw);
   const bio = normalize(raw).replace(/@\w+/g, ' ');
   // 日文名 Ai（藍、愛）很常见，昵称里首字母大写的 Ai 不当作 AI
-  const full = name.replace(/(?<![A-Za-z])Ai(?![A-Za-z])/g, ' ') + '\n' + bio;
+  const full = (name.replace(/(?<![A-Za-z])Ai(?![A-Za-z])/g, ' ') + '\n' + bio)
+    .replace(NAI_WORD, ' ').replace(NAMED, (m, w: string) => (ROMAJI.test(w) && !COMMON_WORD.test(w) ? w : m));
   if (!MAYBE.test(full)) return null;
 
   let courtesy = '';

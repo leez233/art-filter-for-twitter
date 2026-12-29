@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { NumberField } from '@/ui/components/NumberField';
 import type { AiTaskView, AiUsageDay } from '@/app/api';
 import { PROVIDERS, providerProfile } from '@/core/providers';
 import { newAiProfile } from '@/core/settings';
@@ -86,14 +87,14 @@ export function AiPage({
 
   const deleteProfile = async (id: string) => {
     const profiles = settings.ai.profiles.filter((p) => p.id !== id);
-    await onPatch({
+    try { await onPatch({
       ai: {
         ...settings.ai,
         profiles,
         textProfileId: settings.ai.textProfileId === id ? null : settings.ai.textProfileId,
         visionProfileId: settings.ai.visionProfileId === id ? null : settings.ai.visionProfileId,
       },
-    });
+    }); } catch (err) { onNotify(errorMessage(err), 'error'); return; }
     setEditing(null);
     onNotify(m.saved, 'info');
   };
@@ -294,11 +295,11 @@ export function AiPage({
           </div>
           <div>
             <label htmlFor="ai-img-edge" className="block text-xs text-[var(--secondary)] mb-1">{m.ai.imageMaxEdge}</label>
-            <input id="ai-img-edge" type="number" min={256} max={2048} step={64} className="w-full" value={settings.ai.imageMaxEdge} onChange={(e) => void patchAi({ imageMaxEdge: Math.min(2048, Math.max(256, Number(e.target.value) || 768)) })} />
+            <NumberField id="ai-img-edge" min={256} max={2048} step={64} value={settings.ai.imageMaxEdge} onSave={(n) => patchAi({ imageMaxEdge: Math.round(n) })} />
           </div>
           <div>
             <label htmlFor="ai-img-qual" className="block text-xs text-[var(--secondary)] mb-1">{m.ai.imageQuality}</label>
-            <input id="ai-img-qual" type="number" min={0.3} max={1} step={0.05} className="w-full" value={settings.ai.imageQuality} onChange={(e) => void patchAi({ imageQuality: Math.min(1, Math.max(0.3, Number(e.target.value) || 0.8)) })} />
+            <NumberField id="ai-img-qual" min={0.3} max={1} step={0.05} value={settings.ai.imageQuality} onSave={(n) => patchAi({ imageQuality: n })} />
           </div>
         </div>
       </Section>

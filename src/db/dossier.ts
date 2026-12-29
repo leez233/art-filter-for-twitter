@@ -1,4 +1,5 @@
 import type { Dossier, Override, SocialSummary, TrustedLink, XUser } from '@/core/types';
+import { pixivIdOf } from '@/core/pixiv';
 import type { AppDb, EdgeRecord } from './schema';
 
 /** 看过的推文太多时，取最新的和最早的：早期作品是最硬的手绘证据，不能被新图挤掉 */
@@ -31,7 +32,8 @@ export async function loadDossiers(db: AppDb, ids: string[], viewer: string | nu
     db.relationships.where('to').anyOf(ids).toArray(),
     db.relationships.where('from').anyOf(ids).filter((e) => e.kind === 'retweet').toArray(),
     db.trusted_artists.toArray().then((l) => new Map(l.map((t) => [t.userId, t.auto === true]))),
-    db.manual_overrides.filter((o) => o.classification === 'ai').toArray().then((l) => new Set(l.map((o) => o.userId))),
+    // 和 overridesFor 一样：自己账号的指定优先，别的账号的不看
+    db.manual_overrides.filter((o) => o.scope === viewer || o.scope === 'global').toArray().then((l) => { const m = new Map<string, string>(); for (const o of l) if (o.scope === viewer || !m.has(o.userId)) m.set(o.userId, o.classification); return new Set([...m].flatMap(([k, c]) => (c === 'ai' ? [k] : []))); }),
   ]);
   const byAuthor = group(tweets, (t) => t.authorId), snaps = group(snapshots, (s) => s.userId), into = group(incoming, (e) => e.to), out = group(outgoing, (e) => e.from);
   const people = [...new Set([...incoming.filter((e) => trusted.has(e.from)).map((e) => e.from), ...outgoing.filter((e) => confirmedAi.has(e.to)).map((e) => e.to)])];
@@ -58,7 +60,7 @@ export async function loadDossiers(db: AppDb, ids: string[], viewer: string | nu
       snapshots: (snaps.get(u.id) ?? []).sort((a, b) => a.at - b.at),
       model: model && now - model.at < MODEL_TTL ? model : null,
       override: overrides.get(u.id) ?? null,
-      pixiv: pixiv ?? null, fans: fans ?? null, known: known && known.viewer === viewer ? known : null,
+      pixiv: pixiv && (pixivIdOf(user) ?? pixiv.id) === pixiv.id ? pixiv : null, fans: fans ?? null, known: known && known.viewer === viewer ? known : null,
     });
   });
   return result;

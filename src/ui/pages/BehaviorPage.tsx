@@ -81,7 +81,7 @@ export function BehaviorPage({
                     <div className="flex items-center gap-2">
                       <Avatar handle={r.handle} size={24} />
                       <div className="min-w-0">
-                        <div className="font-medium truncate max-w-[160px]">{r.name ?? r.handle}</div>
+                        <button type="button" className="block font-medium text-left truncate max-w-[160px]" onClick={(e) => { e.stopPropagation(); setActiveId(r.id); }}>{r.name ?? r.handle}</button>
                         <div className="text-[11px] text-[var(--secondary)] truncate max-w-[160px]">@{r.handle}</div>
                       </div>
                     </div>

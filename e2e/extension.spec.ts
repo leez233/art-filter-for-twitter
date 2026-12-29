@@ -698,3 +698,18 @@ test('深入分析遇到 X 报错：只重试一次，然后用已读到的收�
   const opt = await options(ext);
   await expect(rpc(opt, 'collectMore', '103')).rejects.toThrow('分钟后再抓');
 });
+
+test('设置页：数字能用键盘输入，同一刻连点两项都保住', async ({ ext }) => {
+  const opt = await options(ext);
+  await opt.goto(opt.url().replace(/#.*$/, '') + '#ai');
+  const edge = opt.locator('#ai-img-edge');
+  await edge.click(); await edge.press('Control+a'); await edge.pressSequentially('512'); await edge.press('Enter');
+  const ai = async () => ((await rpc(opt, 'getSettings')) as { ai: { imageMaxEdge: number; send: Record<string, boolean> } }).ai;
+  await expect.poll(async () => (await ai()).imageMaxEdge).toBe(512);
+  const boxes = opt.locator('input[type=checkbox]');
+  const before = Object.values((await ai()).send).filter(Boolean).length, total = await boxes.count();
+  expect(total).toBeGreaterThan(2);
+  // 同一个任务里连点，第二次拿到的还是旧设置
+  await boxes.evaluateAll((l) => { const on = l.filter((x) => (x as HTMLInputElement).checked).slice(0, 2) as HTMLInputElement[]; on.forEach((x) => x.click()); });
+  await expect.poll(async () => Object.values((await ai()).send).filter(Boolean).length).toBe(before - 2);
+});

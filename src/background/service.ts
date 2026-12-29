@@ -1,5 +1,5 @@
 import type { ApiMethod, AppApi, ListImport, PageStats, TrustedArtist } from '@/app/api';
-import { createAiService, wantsModel } from '@/ai';
+import { createAiService, wantsModel, type AiService } from '@/ai';
 import { BUILTIN_RULES, ENGINE_VERSION, matchCustomRule } from '@/core/detect';
 import { customRuleSchema, type Settings } from '@/core/settings';
 import { sanitizeBatch } from '@/core/parse/sanitize';
@@ -55,14 +55,16 @@ export function createService(db: AppDb) {
     return done;
   }
   let changeTimer: ReturnType<typeof setTimeout> | undefined;
-  const ai = createAiService({
+  /** 不能在 serial 里等：命中缓存时会再次排队写结果，自己等自己，整个后台就卡死了 */
+  const later = (r: { verdict: Verdict; dossier: Dossier }, priority = 0) => void ai.maybeEnqueue(r.verdict, r.dossier, priority).then(runAi).catch(() => {});
+  const ai: AiService = createAiService({
     db, getSettings,
     loadDossier: async (id) => (await loadDossiers(db, [id], await currentViewer(), Date.now())).get(id) ?? null,
     onResult: (id, model) => serial(async () => {
       await db.users.update(id, { model });
       const [r] = await judge([id]);
       await notify([id]);
-      if (r) { await ai.maybeEnqueue(r.verdict, r.dossier); void runAi(); }
+      if (r) later(r);
     }),
     // 一批任务会连着触发很多次，合并成一次
     onChange: () => { changeTimer ??= setTimeout(() => { changeTimer = undefined; void schedule(); void showLimit(); }, 250); },
@@ -91,7 +93,7 @@ export function createService(db: AppDb) {
   const collector = createCollector((id) => serial(async () => {
     const s = await getSettings();
     const [r] = await judge([id]);
-    if (r && !deep.has(id) && (s.ai.mode === 'uncertain' || s.ai.mode === 'all')) { await ai.maybeEnqueue(r.verdict, r.dossier, 8); void runAi(); }
+    if (r && !deep.has(id) && (s.ai.mode === 'uncertain' || s.ai.mode === 'all')) later(r, 8);
     await notify([id]);
   }));
 
@@ -150,7 +152,9 @@ export function createService(db: AppDb) {
         tellDeep(id, 'model', 80);
         d.asked = true;
         const r = await methods('global').reanalyze(id).catch((e: unknown) => ({ modelSkipped: e instanceof Error ? e.message : '没有成功' }));
-        if (r.modelSkipped) await finishDeep(id, r.modelSkipped);
+        // 沿用了一个正在等额度的旧任务时，不会再有完成通知，直接收尾
+        const task = (await db.ai_tasks.where('userId').equals(id).sortBy('updatedAt')).at(-1);
+        if (r.modelSkipped || (task && task.error && task.status !== 'running' && task.status !== 'done')) await finishDeep(id, r.modelSkipped);
       }
     } finally { deepRunning = false; }
   }
@@ -162,7 +166,7 @@ export function createService(db: AppDb) {
   /** 上次自动核对为什么没成功，浮窗里要说明 */
   const pixivFailed = new Map<string, string>();
   async function autoPixiv(handle: string, s: Settings) {
-    if (!s.pixiv || !s.pixivAuto || Date.now() < pixivRest) return;
+    if (!s.enabled || s.pausedUntil > Date.now() || !s.pixiv || !s.pixivAuto || Date.now() < pixivRest) return;
     const id = await findUserId(db, handle);
     if (!id || pixivBusy.has(id)) return;
     pixivBusy.add(id);
@@ -211,7 +215,8 @@ export function createService(db: AppDb) {
 
   // ---- 页面脚本的请求 ----
   async function onPage(msg: PageRequest, tabId?: number): Promise<unknown> {
-    if (msg.type === 'collect') { const r = await collector.report(tabId, Number(msg.n) || 0, msg.end, msg.hidden === true, msg.retrying === true); 
+    if (msg.type === 'collect') {
+      const r = await collector.report(tabId, Number(msg.n) || 0, msg.end, msg.hidden === true, msg.retrying === true);
       const id = collector.current();
       // 规则已经有把握，就不必再翻、也不必看关注者
       const enough = !!r && !msg.end && !!id && deep.has(id) && Number(msg.n) >= 20 && (await settled(id));
@@ -229,6 +234,8 @@ export function createService(db: AppDb) {
       const latest = new Map(users.map((u) => [u.handleLower, u.id]));
       return { views: await viewsFor(db, [...latest.values()], v, s, Date.now()) } satisfies ViewsReply;
     }
+    // 总开关关掉就不再记录；暂停只是暂时不显示，照常记。你自己点的“多抓一些”不受影响
+    if (!s.enabled && !collector.current()) return { views: [] };
     return serial(async () => {
       const now = Date.now();
       const batches = (Array.isArray(msg.items) ? msg.items : []).slice(0, 60).flatMap((e) => { const b = sanitizeBatch(e?.batch); return b ? [{ b, e }] : []; });
@@ -271,6 +278,8 @@ export function createService(db: AppDb) {
     });
   }
 
+  /** 连同被这些人关注、转发过的人 */
+  const withFollowed = async (ids: string[]) => [...new Set([...ids, ...(await db.relationships.where('from').anyOf(ids).toArray()).map((e) => e.to)])];
   async function changeTrusted(id: string, on: boolean, note = '') {
     if (id.startsWith('@')) { if (!on) await db.pending_list.delete([id.slice(1), 'trusted']); return; }
     const u = await db.users.get(id);
@@ -278,21 +287,23 @@ export function createService(db: AppDb) {
     // 记下你不要的，免得又被自动加回来
     else { await db.trusted_artists.delete(id); await db.trust_skip.put({ userId: id, at: Date.now() }); }
     // 影响的是被此人关注、转发过的人
-    const touched = await db.relationships.where('from').equals(id).toArray();
-    await refresh([...new Set([id, ...touched.map((e) => e.to)])]);
+    await refresh(await withFollowed([id]));
   }
   async function importList({ target, text }: ListImport) {
     if (!['ai', 'human', 'trusted'].includes(target)) throw new Error('名单类型不对');
     const lines = String(text).slice(0, 2_000_000).split(/[\s,，;；]+/).filter(Boolean);
     const handles = [...new Set(lines.flatMap((l) => { const m = /^(?:https?:\/\/)?(?:www\.|mobile\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})(?:[/?#].*)?$/i.exec(l) ?? /^@?([A-Za-z0-9_]{1,15})$/.exec(l); return m ? [m[1]!.toLowerCase()] : []; }))];
     const now = Date.now();
-    const known = await db.users.where('handleLower').anyOf(handles).toArray();
+    // 用户名可能换过主人，只取最近见到的
+    const known = [...new Map((await db.users.where('handleLower').anyOf(handles).sortBy('lastSeen')).map((u) => [u.handleLower, u])).values()];
     const ids = known.map((u) => u.id), seen = new Set(known.map((u) => u.handleLower));
     const existed = target === 'trusted' ? (await db.trusted_artists.bulkGet(ids)).filter(Boolean).length : (await db.manual_overrides.bulkGet(ids.map((i) => ['global', i] as [string, string]))).filter(Boolean).length;
     if (target === 'trusted') await db.trusted_artists.bulkPut(known.map((u) => ({ userId: u.id, handle: u.handle, note: '导入', at: now }))).then(() => db.trust_skip.bulkDelete(ids));
     else await db.manual_overrides.bulkPut(known.map((u) => ({ scope: 'global', userId: u.id, handle: u.handle, classification: target, note: '导入', at: now })));
+    // 先后导入两种名单时，以这次为准
+    if (target !== 'trusted') await db.pending_list.bulkDelete(handles.map((h) => [h, target === 'ai' ? 'human' : 'ai'] as [string, string]));
     await db.pending_list.bulkPut(handles.filter((h) => !seen.has(h)).map((handleLower) => ({ handleLower, target, at: now })));
-    if (ids.length) await refresh(ids);
+    if (ids.length) await refresh(target === 'trusted' ? await withFollowed(ids) : ids);
     return { added: handles.length - existed, updated: existed, skipped: lines.length - handles.length };
   }
 
@@ -323,12 +334,14 @@ export function createService(db: AppDb) {
     async setOverride(ids, classification, note = '') {
       if (!Array.isArray(ids) || (classification !== null && !CLASSES.includes(classification))) throw new Error('参数不对');
       const users = (await db.users.bulkGet(ids.map(String))).filter((u) => u !== undefined);
+      await serial(async () => {
       await db.transaction('rw', db.manual_overrides, async () => {
         // 设置页是全局操作，连同各账号自己的指定一起替换；页面上只动当前账号的，撤销时连全局的一起撤
         if (classification === null || scope === 'global') await db.manual_overrides.where('userId').anyOf(users.map((u) => u.id)).filter((o) => scope === 'global' || o.scope === scope || o.scope === 'global').delete();
         if (classification !== null) await db.manual_overrides.bulkPut(users.map((u) => ({ scope, userId: u.id, handle: u.handle, classification, note: String(note).slice(0, 500), at: Date.now() })));
       });
       await refresh(users.map((u) => u.id));
+      });
     },
     async listOverrides() {
       const [list, pending] = await Promise.all([db.manual_overrides.toArray(), db.pending_list.filter((p) => p.target !== 'trusted').toArray()]);
@@ -336,9 +349,9 @@ export function createService(db: AppDb) {
     },
     async removeOverride(sc, id) {
       if (sc === PENDING) { await db.pending_list.bulkDelete([[id, 'ai'], [id, 'human']]); return; }
-      await db.manual_overrides.delete([sc, id]); await refresh([id]);
+      await serial(async () => { await db.manual_overrides.delete([sc, id]); await refresh([id]); });
     },
-    recompute: async (ids) => refresh(ids ?? (await allIds())),
+    recompute: (ids) => serial(async () => refresh(ids ?? (await allIds()))),
     async setTaste(id, liked) {
       if (liked === null) await db.taste.delete(String(id));
       else await db.taste.put({ userId: String(id), liked: liked === true, at: Date.now() });
@@ -349,8 +362,9 @@ export function createService(db: AppDb) {
       const known = await Promise.all(list.map(async (t): Promise<TrustedArtist> => ({ ...t, followingKnown: await db.relationships.where('from').equals(t.userId).filter((e) => e.kind !== 'quote').count() })));
       return [...known, ...pending.map((p) => ({ userId: `@${p.handleLower}`, handle: p.handleLower, note: '还没遇到，遇到后生效', at: p.at, followingKnown: 0 }))];
     }),
-    setTrusted: (id, on, note) => changeTrusted(String(id), on === true, note),
-    importList,
+    // 排队：正在入库的那批拿着旧名单，不能让它后写、把你刚改的盖掉
+    setTrusted: (id, on, note) => serial(() => changeTrusted(String(id), on === true, note)),
+    importList: (x) => serial(() => importList(x)),
     setApiKey: (id, key) => ai.setKey(id, key),
     hasApiKey: (id) => ai.hasKey(id),
     testAiProfile: (id) => ai.testProfile(id),
@@ -438,6 +452,8 @@ export function createService(db: AppDb) {
       await db.transaction('rw', db.tables, () => Promise.all(db.tables.map((t) => t.clear())));
       for (const p of (await getSettings()).ai.profiles) await ai.setKey(p.id, null);
       await diag.resetDiagnostics();
+      viewer = null;
+      await chrome.storage.local.remove([VIEWER_KEY, SWEPT_KEY]);
       await broadcast({ type: 'changed', handles: null, settings: null });
     }),
     getDiagnostics: diag.getDiagnostics,
@@ -451,7 +467,8 @@ export function createService(db: AppDb) {
     return fn(...args);
   }
   async function onAlarm(name: string) {
-    if (name === AI_ALARM) await runAi();
+    // 闹钟是一次性的。先续上，慢模型跑到一半后台被关时才有人来接着做
+    if (name === AI_ALARM) { const p = runAi(); await schedule(); await p; }
     if (name === DAILY_ALARM) await serial(async () => { const s = await getSettings(); await cleanup(db, s, Date.now()); if (s.autoTrust) await retrust(s); });
   }
   /** 规则升级后，旧结论在下次用到时重算；这里只负责启动时的收尾 */

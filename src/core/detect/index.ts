@@ -3,18 +3,18 @@ import type { Classification, Dossier, Evidence, TrustedLink, Verdict, XTweet } 
 import { mediaRate, withoutDump } from './activity';
 import { compileRule } from './custom';
 import { readEvent, readEventTweet } from './events';
-import { isFixedArea, isGeneratorSize, isNeutral, isRoundCanvas } from './dimensions';
+import { areaTier, isGeneratorSize, isNeutral, isRoundCanvas } from './dimensions';
 import { creativeSigns } from './signs';
 import { deliveredOn, readPlatforms } from './platforms';
 import { BUILTIN_RULES, RULES, type RuleCode } from './rules';
-import { AI_HANDLE, CAREER, ILLUSTRATOR, isTechBio, isAiTag, isAntiAiTag, normalize, PROCESS, readAiTalk } from './text';
+import { AI_HANDLE, CAREER, ILLUSTRATOR, isTechBio, isAiTag, isAntiAiTag, isFanBio, normalize, PROCESS, readAiTalk } from './text';
 
 export { compileRule, matchCustomRule } from './custom';
 export { briefOf } from './brief';
 export { platformsOf } from './platforms';
 export { mediaRate, BUILTIN_RULES };
 
-export const ENGINE_VERSION = 24;
+export const ENGINE_VERSION = 25;
 
 const DAY = 864e5;
 /** Stable Diffusion 公开发布 */
@@ -73,7 +73,7 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
     else if (talk.kind === 'weak') add('bio.ai.weak', 35, 'medium', `简介提到 AI，没写清怎么用：${hit}`);
     else if (talk.kind === 'anti') add('bio.anti_ai', 30, 'medium', `${spot}声明反对或不用 AI：${hit}`);
     // 简介没写画画，但挂着约稿、作品站链接的，也当画师看
-    else if (readPlatforms(u).some((p) => p.kind !== 'ai') && !isTechBio(`${u.name ?? ''}\n${u.bio ?? ''}`)) add('bio.ai.weak', 35, 'medium', `简介提到 AI，没写清怎么用：${hit}`);
+    else if (readPlatforms(u).some((p) => p.kind !== 'ai') && !isTechBio(`${u.name ?? ''}\n${u.bio ?? ''}`) && !isFanBio(u.bio ?? '')) add('bio.ai.weak', 35, 'medium', `简介提到 AI，没写清怎么用：${hit}`);
     else note('bio.ai.topic', `简介谈到 AI，但不像画师：${hit}`);
   }
   if (AI_HANDLE.test(u.handle)) add('bio.ai.handle', 15, 'weak', `用户名 @${u.handle} 含 AI 绘画字样`);
@@ -103,10 +103,12 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
   const px = d.pixiv;
   if (px && px.checked > 0) {
     const of = `抽查 Pixiv 上 ${px.checked} 件作品（共 ${px.total} 件）`;
-    if (px.ai >= 1 && px.ai / px.checked >= 0.5) add('pixiv.ai', 100, 'decisive', `${of}，${px.ai} 件由作者自己标为 AI 生成`, undefined, px.at);
+    // 一两件可能只是试着玩，不足以给整个人定论
+    if (px.ai >= 1 && px.ai / px.checked >= 0.5) add('pixiv.ai', px.ai >= 3 ? 100 : px.ai === 2 ? 70 : 45, px.ai >= 3 ? 'decisive' : px.ai === 2 ? 'strong' : 'medium', `${of}，${px.ai} 件由作者自己标为 AI 生成`, undefined, px.at);
     else if (px.ai >= 2) add('pixiv.mixed', 70, 'strong', `${of}，${px.ai} 件由作者标为 AI 生成`, undefined, px.at);
     else if (px.nonAi >= 3 && px.nonAi / px.checked >= 0.5) add('pixiv.non_ai', px.nonAi >= 10 ? 45 : 30, 'medium', `${of}，${px.nonAi} 件由作者标为不是 AI`, undefined, px.at);
-    if (!px.ai && px.early >= 1) add('pixiv.early', px.early >= 5 ? 55 : 25, px.early >= 5 ? 'strong' : 'medium', `${of}，${px.early} 件投稿于 AI 绘画流行之前`, undefined, px.at);
+    // 只有一小部分标了 AI 的，早年的作品照样算数
+    if ((!px.ai || px.ai / px.checked < 0.5) && px.early >= 1) add('pixiv.early', px.early >= 5 ? 55 : 25, px.early >= 5 ? 'strong' : 'medium', `${of}，${px.early} 件投稿于 AI 绘画流行之前`, undefined, px.at);
   }
 
   // ---- 推文：转推从不说明本人的作品 ----
@@ -170,16 +172,20 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
   }
 
   // ---- 图片尺寸 ----
-  let sized = 0, gen = 0, fixed = 0, example = '';
-  /** 固定面积出图用过的不同尺寸，横竖算同一种 */
-  const shapes = new Set<string>();
+  let sized = 0, gen = 0, example = '';
+  /** 每一档固定面积各有哪些图，横竖算同一种 */
+  const tiers = new Map<number, string[]>();
+  // 同一张图反复发只算一次
+  const counted = new Set<string>();
   const genTweets: XTweet[] = [];
   for (const t of pics) {
     let hit = false;
     for (const m of t.media) {
-      if (m.type !== 'photo' || m.width === null || m.height === null || isNeutral(m.width, m.height)) continue;
+      if (m.type !== 'photo' || m.width === null || m.height === null || isNeutral(m.width, m.height) || counted.has(m.key)) continue;
+      counted.add(m.key);
       sized++;
-      if (isFixedArea(m.width, m.height)) { fixed++; shapes.add([m.width, m.height].sort((a, b) => b - a).join('×')); }
+      const tier = areaTier(m.width, m.height);
+      if (tier !== null) tiers.set(tier, [...(tiers.get(tier) ?? []), [m.width, m.height].sort((a, b) => b - a).join('×')]);
       if (isGeneratorSize(m.width, m.height)) { gen++; hit = true; example ||= `${m.width}×${m.height}`; }
     }
     if (hit) genTweets.push(t);
@@ -187,12 +193,13 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
   if (gen >= 3 && genTweets.length >= 2 && gen / sized >= 0.6) {
     const many = gen >= 5 && genTweets.length >= 3;
     // 多种长宽比、同一个像素总数：几乎只会是模型出图。仍只判疑似，等别的证据来确认
-    if (many && fixed >= 5 && shapes.size >= 3) {
-      add('dimensions.generator', 70, 'strong', `${fixed} 张原创图长宽比不同，总像素却几乎固定在几个数上，是模型按固定面积出图的特征，例如 ${[...shapes].slice(0, 3).join('、')}`, genTweets);
+    const area = [...tiers.values()].find((l) => l.length >= 5 && new Set(l).size >= 3);
+    if (many && area) {
+      add('dimensions.generator', 70, 'strong', `${area.length} 张原创图长宽比不同，总像素却几乎一样，是模型按固定面积出图的特征，例如 ${[...new Set(area)].slice(0, 3).join('、')}`, genTweets);
     } else add('dimensions.generator', many ? 45 : 30, 'medium', `${sized} 张原创图中有 ${gen} 张（${pct(gen / sized)}）是 AI 出图的尺寸或比例，例如 ${example}`, genTweets);
   }
 
-  const canvases = pics.flatMap((t) => t.media.filter((m) => m.type === 'photo' && m.width !== null && m.height !== null));
+  const canvases = [...new Map(pics.flatMap((t) => t.media.filter((m) => m.type === 'photo' && m.width !== null && m.height !== null)).map((m) => [m.key, m])).values()];
   const round = canvases.filter((m) => isRoundCanvas(m.width!, m.height!));
   const roundShapes = new Set(round.map((m) => `${m.width}×${m.height}`));
   if (round.length >= 5 && round.length / canvases.length >= 0.6 && roundShapes.size >= 2) {
@@ -231,14 +238,16 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
   const lastDay = fresh.reduce((m, t) => Math.max(m, dayOf(t)), 0);
   const daysIn = (n: number) => new Set(fresh.map(dayOf).filter((x) => lastDay - x < n)).size;
   const month = daysIn(30), recent = daysIn(10);
+  // 按见到的最后一条算，可能是很久以前
+  const asOf = now / DAY - lastDay > 30 ? `截至 ${new Date(lastDay * DAY).toISOString().slice(0, 10)} 的 ` : '';
   // 老账号很晚才开始发图时，按注册时间平均会把频率摊没。改看最近一个月实际见到的条数；每天最多算 10 条，要有 15 天以上，搬库存不会被算进来
   const perDayOf = (n: number) => { const c = new Map<number, number>(); for (const t of fresh) if (lastDay - dayOf(t) < n) c.set(dayOf(t), Math.min(10, (c.get(dayOf(t)) ?? 0) + 1)); return [...c.values()].reduce((a, b) => a + b, 0); };
   const inMonth = perDayOf(30), inTen = perDayOf(10), seenRate = month >= 15 ? inMonth / 30 : 0;
-  if (!steady && seenRate >= 1.5) add('activity.high_output', seenRate >= 6 ? 40 : seenRate >= 4 ? 25 : 12, seenRate >= 4 ? 'medium' : 'weak', `最近 30 天里 ${month} 天发了至少 ${inMonth} 条新图，日均 ${num(seenRate)} 条`);
-  if (month >= 20) add('activity.daily_posts', month >= 26 ? 20 : 12, 'weak', `30 天里至少有 ${month} 天发了新图`);
+  if (!steady && seenRate >= 1.5) add('activity.high_output', seenRate >= 6 ? 40 : seenRate >= 4 ? 25 : 12, seenRate >= 4 ? 'medium' : 'weak', `${asOf}30 天里 ${month} 天发了至少 ${inMonth} 条新图，日均 ${num(seenRate)} 条`);
+  if (month >= 20) add('activity.daily_posts', month >= 26 ? 20 : 12, 'weak', `${asOf}30 天里至少有 ${month} 天发了新图`);
   // 刚打开主页时只加载了最近一段，先按这一段算
-  else if (recent >= 8) add('activity.daily_posts', 8, 'weak', `10 天里至少有 ${recent} 天发了新图`);
-  else if (recent >= 6 && inTen >= recent * 2) add('activity.daily_posts', 12, 'weak', `10 天里有 ${recent} 天发了至少 ${inTen} 条新图，几乎每次都连发几条`);
+  else if (recent >= 8) add('activity.daily_posts', 8, 'weak', `${asOf}10 天里至少有 ${recent} 天发了新图`);
+  else if (recent >= 6 && inTen >= recent * 2) add('activity.daily_posts', 12, 'weak', `${asOf}10 天里有 ${recent} 天发了至少 ${inTen} 条新图，几乎每次都连发几条`);
   const dense = month >= 20 || recent >= 8 || (recent >= 6 && inTen >= recent * 2) || seenRate >= 1.5 || (perDay !== null && perDay >= 4);
   const mediaShare = u.media !== null && u.tweets !== null && u.tweets > 0 ? Math.min(1, u.media / u.tweets) : null;
   if (mediaShare !== null) note('activity.media_share', `${u.tweets} 条推文中 ${u.media} 条带媒体（${pct(mediaShare)}）`);
@@ -259,7 +268,8 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
     add('social.trusted_followers', 40 * (1 - Math.exp(-sum / 1.5)), sum >= 2 ? 'strong' : sum >= 0.6 ? 'medium' : 'weak', `${tf.length} 位可信画师关注了此人：${who(tf)}`, undefined, Math.max(...tf.map((l) => l.at)));
   }
   if (tr.length) {
-    const ids = new Set(tf.map((l) => l.id));
+    // 自动可信、你也关注的人上面算在“你认识的”里，同样算已经计过
+    const ids = new Set(d.social.trustedFollowers.map((l) => l.id));
     const sum = tr.reduce((a, l) => a + trust(l) * Math.min(2, 1 + Math.log2(Math.max(1, l.count)) / 3) * (ids.has(l.id) ? 0.5 : 1), 0);
     const times = tr.reduce((a, l) => a + l.count, 0);
     add('social.trusted_retweeters', 45 * (1 - Math.exp(-sum / 1.5)), sum >= 2 ? 'strong' : sum >= 0.6 ? 'medium' : 'weak', `${tr.length} 位可信画师共 ${times} 次转发过此人作品：${who(tr)}`, undefined, Math.max(...tr.map((l) => l.at)));
@@ -267,8 +277,8 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
   // 关注此人的是谁：想关注谁自己说了算，被真人画师关注却很难造假，所以只看这一边。没被画师关注不扣分
   const fans = d.fans;
   if (fans && fans.n >= 15) {
-    // 可信画师上面已经算过，这里扣掉
-    const inFans = new Set(fans.ids), dup = tf.filter((l) => inFans.has(l.id)).length, artists = Math.max(0, fans.artists - dup);
+    // 可信画师和你认识的画师另外算，这里扣掉
+    const inFans = new Set(fans.ids), dup = [...new Set([...tf.map((l) => l.id), ...mine])].filter((x) => inFans.has(x)).length, artists = Math.max(0, fans.artists - dup);
     const art = artists / fans.n, of = `抽看关注此人的 ${fans.n} 位`;
     const many = art >= 0.3 || fans.points - dup * 1.5 >= 6;
     if (artists >= 3 && art >= 0.12) add('social.fans_artists', many ? 25 : 15, many ? 'medium' : 'weak', `${of}，其中 ${artists} 位（${pct(art)}）是接稿或反 AI 的画师`, undefined, fans.at);
@@ -303,6 +313,14 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
       detail: `自定义规则「${rule.name}」命中「${hit}」${hits.length ? `，共 ${hits.length} 条推文` : ''}`,
       at: latest(hits), ...(hits.length && { tweetIds: hits.map((t) => t.id) }),
     });
+  }
+
+  // 同一条推文又有标记、又有标签、又写了说明，仍只是一条：从最重的算起，后面的只按新增的推文计分，全重复的留 5 分作补充
+  const seenIn = new Set<string>();
+  for (const e of evidence.filter((x) => TWEET_LEVEL.has(x.code)).sort((a, b) => b.weight - a.weight)) {
+    const ids = e.tweetIds ?? [], added = ids.filter((x) => !seenIn.has(x));
+    if (seenIn.size && ids.length) e.weight = Math.max(Math.min(5, e.weight), Math.round((e.weight * added.length) / ids.length));
+    added.forEach((x) => seenIn.add(x));
   }
 
   // ---- 模型 ----
@@ -366,6 +384,9 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
   let { classification, aiScore, humanScore } = conclude(evidence, s, quiet);
   if (m && classification !== byRules.classification && (classification === 'ai' || classification === 'mixed')
     && !evidence.some((e) => isDirect(e) && e.source !== 'model')) classification = 'suspected_ai';
+  // 直接证据只有尺寸时最多疑似，产量不能帮它定论。文字模型看到的尺寸统计和规则是同一份，不算印证；看过图的才算
+  const direct = evidence.filter((e) => isDirect(e) && (e.source !== 'model' || m?.usedVision));
+  if (classification === 'ai' && direct.length && direct.every((e) => e.code === 'dimensions.generator')) { classification = 'suspected_ai'; if (byRules.classification === 'ai') byRules.classification = 'suspected_ai'; }
   if (m && classification === 'unknown' && (m.classification === 'non_artist' || m.classification === 'reposter')
     // 只见过一两条就说不是画师，太草率
     && seen + reposts >= 5 && !creativeSigns(d).any && s.ruleWeights['model.other'] !== 0) classification = m.classification;
@@ -410,6 +431,8 @@ function conclude(ev: Evidence[], s: Settings, quiet: Classification | null): Pi
   const suspected = direct.length > 0 && aiScore >= T.suspected;
   const human = humanScore >= T.human;
 
+  // 最硬的依据说的是“部分用 AI”，就别说成全是 AI
+  if (ai && direct.some((e) => e.side === 'mixed' && e.strength === 'strong') && !direct.some((e) => e.side === 'ai' && e.strength === 'strong')) return done('mixed');
   // 真人证据足够，同时反复发 AI 图：混合。否则证据冲突，不下结论
   if (human && (ai || (suspected && marked.size >= 2))) return done('mixed');
   if (human && suspected) return done('unknown');

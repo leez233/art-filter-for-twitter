@@ -11,8 +11,8 @@ const DAY = 864e5;
 const STALE = 7 * DAY;
 const CHUNK = 200;
 
-const toRecord = (v: Verdict, d: Dossier): VerdictRecord => ({
-  ...v, sources: [...new Set(v.evidence.map((e) => e.source))], mediaPerDay30: mediaRate(d.snapshots, d.now).d30, trustedFollowers: d.social.trustedFollowers.length,
+const toRecord = (v: Verdict, d: Dossier, viewer: string | null): VerdictRecord => ({
+  ...v, viewer, sources: [...new Set(v.evidence.map((e) => e.source))], mediaPerDay30: mediaRate(d.snapshots, d.now).d30, trustedFollowers: d.social.trustedFollowers.length,
   ...discoveryFields(discover(d, v)),
 });
 const discoveryFields = (x: Discovery) => ({ tier: x.tier, discoverScore: x.score, discovery: x });
@@ -25,7 +25,7 @@ export async function recompute(db: AppDb, ids: string[], viewer: string | null,
   for (let i = 0; i < ids.length; i += CHUNK) {
     const dossiers = await loadDossiers(db, ids.slice(i, i + CHUNK), viewer, now);
     const part = [...dossiers.values()].map((dossier) => ({ verdict: evaluate(dossier, s), dossier }));
-    await db.verdicts.bulkPut(part.map((p) => toRecord(p.verdict, p.dossier)));
+    await db.verdicts.bulkPut(part.map((p) => toRecord(p.verdict, p.dossier, viewer)));
     out.push(...part);
   }
   return out;
@@ -38,8 +38,8 @@ export async function viewsFor(db: AppDb, ids: string[], viewer: string | null, 
   const overrides = await overridesFor(db, unique, viewer);
   const stale = unique.filter((id, i) => {
     const v = saved[i], o = overrides.get(id);
-    // 换了登录账号时，名单也跟着换
-    return !v || v.engineVersion !== ENGINE_VERSION || now - v.at > STALE || (v.by === 'user') !== !!o || (o && o.classification !== v.classification);
+    // 换了登录账号时，名单和认识的人也跟着换
+    return !v || v.viewer !== viewer || v.engineVersion !== ENGINE_VERSION || now - v.at > STALE || (v.by === 'user') !== !!o || (o && o.classification !== v.classification);
   });
   if (stale.length) { await recompute(db, stale, viewer, s, now); saved = await db.verdicts.bulkGet(unique); }
   // 等额度、等重试的带着说明，不算正在分析

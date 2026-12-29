@@ -3,6 +3,7 @@ import type { ImportResult } from '@/app/api';
 import { reviveSettings, type Settings } from '@/core/settings';
 import { edgeSchema, keepValid, tweetSchema, userSchema } from '@/core/parse/sanitize';
 import { CLASSES } from '@/core/types';
+import { mergeTweet } from './ingest';
 import type { AppDb } from './schema';
 
 const DAY = 864e5;
@@ -69,7 +70,15 @@ const FORMAT = 'x-art-filter';
 const id = z.string().regex(/^\d{1,25}$/);
 const nullable = z.number().finite().nullable();
 const flag = z.boolean().nullable();
-const userRow = userSchema.omit({ viewerFollows: true, followsViewer: true, blocking: true, muting: true }).extend({ firstSeen: z.number(), lastSeen: z.number(), previousHandles: z.array(z.string().max(15)).max(10) });
+const ids = z.array(z.string().regex(/^\d{1,25}$/)).max(5000);
+const count = z.number().int().nonnegative();
+/** 这几项是联网核对、翻页读来的，本机算不回来，要跟着备份走 */
+const learned = {
+  pixiv: z.object({ id, total: count, checked: count, ai: count, nonAi: count, early: count, at: z.number() }).nullish().catch(null),
+  fans: z.object({ ids, n: count, artists: count, points: z.number().nonnegative(), at: z.number() }).nullish().catch(null),
+  known: z.object({ viewer: z.string().regex(/^[a-z0-9_]{1,15}$/), ids, artists: ids, at: z.number() }).nullish().catch(null),
+};
+const userRow = userSchema.omit({ viewerFollows: true, followsViewer: true, blocking: true, muting: true }).extend({ firstSeen: z.number(), lastSeen: z.number(), previousHandles: z.array(z.string().max(15)).max(10), ...learned });
 const snapshotRow = z.object({ userId: id, at: z.number().finite(), media: nullable, tweets: nullable, followers: nullable });
 const relationRow = z.object({ viewer: z.string().regex(/^[a-z0-9_]{1,15}$/), userId: id, viewerFollows: flag, followsViewer: flag, blocking: flag, muting: flag, at: z.number() });
 const overrideRow = z.object({ scope: z.string().regex(/^(?:global|[a-z0-9_]{1,15})$/), userId: id, handle: z.string().max(15), classification: z.enum(CLASSES), note: z.string().max(500), at: z.number() });
@@ -88,7 +97,7 @@ export async function exportData(db: AppDb, settings: Settings, opts: { includeT
   ]);
   return JSON.stringify({
     format: FORMAT, version: 1, exportedAt: new Date().toISOString(), settings,
-    users: users.map(({ model: _m, pixiv: _x, fans: _f, known: _k, lastSnapshot: _s, handleLower: _h, ...u }) => u), snapshots, relations, overrides, trusted, trustSkip, taste, pending, edges, tweets: tweets.map(({ mediaKeys: _k, ...t }) => t),
+    users: users.map(({ model: _m, lastSnapshot: _s, handleLower: _h, ...u }) => u), snapshots, relations, overrides, trusted, trustSkip, taste, pending, edges, tweets: tweets.map(({ mediaKeys: _k, ...t }) => t),
   });
 }
 
@@ -108,26 +117,44 @@ export async function importData(db: AppDb, json: string, mode: 'merge' | 'repla
   let updated = 0;
 
   await db.transaction('rw', db.tables, async () => {
-    if (mode === 'replace') await Promise.all(db.tables.map((t) => t.clear()));
+    // 用量留着：否则导一次备份，今天的额度就重新算了
+    if (mode === 'replace') await Promise.all(db.tables.filter((t) => t.name !== 'ai_usage').map((t) => t.clear()));
     const have = await db.users.bulkGet(users.map((u) => u.id));
     // 合并时保留较新的一份
-    const put = users.filter((u, i) => !have[i] || have[i]!.lastSeen < u.lastSeen);
+    const mineOf = new Map(have.flatMap((u) => (u ? [[u.id, u] as const] : [])));
+    const newer = <T extends { at: number }>(a: T | null | undefined, b: T | null | undefined) => (a && b ? (a.at >= b.at ? a : b) : (a ?? b ?? null));
+    const put = users.filter((u, i) => !have[i] || have[i]!.lastSeen < u.lastSeen || newer(have[i]!.pixiv, u.pixiv) !== (have[i]!.pixiv ?? null) || newer(have[i]!.fans, u.fans) !== (have[i]!.fans ?? null) || newer(have[i]!.known, u.known) !== (have[i]!.known ?? null));
     updated += have.filter(Boolean).length;
     const lastSnap = new Map<string, { at: number; media: number }>();
     for (const x of snapshots) if (x.media !== null && x.at > (lastSnap.get(x.userId)?.at ?? 0)) lastSnap.set(x.userId, { at: x.at, media: x.media });
-    await db.users.bulkPut(put.map((u) => ({ ...u, handleLower: u.handle.toLowerCase(), lastSnapshot: lastSnap.get(u.id) ?? null, model: null })));
+    await db.users.bulkPut(put.map((u) => {
+      const own = mineOf.get(u.id), base = own && own.lastSeen >= u.lastSeen ? own : u;
+      return {
+        ...base, handleLower: base.handle.toLowerCase(), firstSeen: Math.min(u.firstSeen, own?.firstSeen ?? u.firstSeen), previousHandles: [...new Set([...base.previousHandles, ...(own?.previousHandles ?? []), ...u.previousHandles])].filter((x) => x !== base.handle).slice(0, 10),
+        lastSnapshot: newer(own?.lastSnapshot, lastSnap.get(u.id)), model: own && own.bio === base.bio ? own.model : null, pixiv: newer(own?.pixiv, u.pixiv), fans: newer(own?.fans, u.fans), known: newer(own?.known, u.known),
+      };
+    }));
     await db.user_snapshots.bulkPut(snapshots);
-    await db.viewer_relations.bulkPut(relations);
+    // 合并时一律留较新的
+    const rel = await db.viewer_relations.bulkGet(relations.map((r) => [r.viewer, r.userId] as [string, string]));
+    await db.viewer_relations.bulkPut(relations.filter((r, i) => !rel[i] || rel[i]!.at < r.at));
     const mine = await db.manual_overrides.bulkGet(overrides.map((o) => [o.scope, o.userId] as [string, string]));
     await db.manual_overrides.bulkPut(overrides.filter((o, i) => !mine[i] || mine[i]!.at < o.at));
     // 本机手动加的，不被备份里自动加的盖掉
     const listed = await db.trusted_artists.bulkGet(trusted.map((t) => t.userId));
-    await db.trusted_artists.bulkPut(trusted.filter((t, i) => !t.auto || !listed[i]));
-    await db.trust_skip.bulkPut(trustSkip);
+    const skipped = await db.trust_skip.bulkGet(trusted.map((t) => t.userId));
+    // 你在本机移出过的，不被更早的备份加回来
+    const back = trusted.filter((t, i) => (!t.auto || !listed[i]) && !(skipped[i] && skipped[i]!.at >= t.at));
+    await db.trusted_artists.bulkPut(back);
+    await db.trust_skip.bulkDelete(back.map((t) => t.userId));
+    const inList = new Map((await db.trusted_artists.bulkGet(trustSkip.map((x) => x.userId))).flatMap((t) => (t ? [[t.userId, t.at] as const] : [])));
+    await db.trust_skip.bulkPut(trustSkip.filter((x) => !inList.has(x.userId)));
     await db.pending_list.bulkPut(pending);
-    await db.taste.bulkPut(taste);
+    const liked = await db.taste.bulkGet(taste.map((x) => x.userId));
+    await db.taste.bulkPut(taste.filter((x, i) => !liked[i] || liked[i]!.at < x.at));
     await db.relationships.bulkPut(edges);
-    await db.tweets.bulkPut(tweets.map((t) => ({ ...t, mediaKeys: t.media.map((m) => m.key) })));
+    const saw = await db.tweets.bulkGet(tweets.map((t) => t.id));
+    await db.tweets.bulkPut(tweets.map((t, i) => { const own = saw[i], x = !own ? t : own.seenAt >= t.seenAt ? mergeTweet(t, own) : mergeTweet(own, t); return { ...x, seenAt: Math.max(t.seenAt, own?.seenAt ?? 0), mediaKeys: x.media.map((m) => m.key) }; }));
   });
   // 旧备份缺少后来新增的设置，用默认值补，不整份丢掉
   const settings = mode === 'replace' && raw.settings !== null && typeof raw.settings === 'object' ? reviveSettings(raw.settings) : null;

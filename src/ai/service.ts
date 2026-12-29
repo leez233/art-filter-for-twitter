@@ -145,7 +145,8 @@ export function createAiService(deps: AiServiceDeps): AiService {
       await db.ai_usage.put({
         day, profileId: p.id, requests: (u?.requests ?? 0) + 1, promptTokens: (u?.promptTokens ?? 0) + est,
         cachedTokens: u?.cachedTokens ?? 0,
-        completionTokens: u?.completionTokens ?? 0, errors: u?.errors ?? 0,
+        // 输出先按上限预留，结束后换成实际值。否则同时发出去的几个请求都看不到彼此，会一起冲破上限
+        completionTokens: (u?.completionTokens ?? 0) + p.maxTokens, errors: u?.errors ?? 0,
       });
     });
     return async (r) => {
@@ -155,7 +156,7 @@ export function createAiService(deps: AiServiceDeps): AiService {
         await db.ai_usage.put({
           ...u, promptTokens: Math.max(0, u.promptTokens - est + r.promptTokens),
           cachedTokens: (u.cachedTokens ?? 0) + (r.cachedTokens ?? 0),
-          completionTokens: u.completionTokens + r.completionTokens, errors: u.errors + (r.error ? 1 : 0),
+          completionTokens: Math.max(0, u.completionTokens - p.maxTokens + r.completionTokens), errors: u.errors + (r.error ? 1 : 0),
         });
       });
     };
@@ -198,11 +199,11 @@ export function createAiService(deps: AiServiceDeps): AiService {
       const running = mine.find(inFlight);
       if (running) {
         if (!auto && running.auto) {
-          const patch = { auto: false, priority: Math.max(running.priority, priority ?? 10), updatedAt: t };
+          const patch = { auto: false, priority: Math.max(running.priority, priority ?? 10), updatedAt: t, ...(force && { force }) };
           await db.ai_tasks.update(running.id, patch);
           return { task: { ...running, ...patch }, fresh: false };
         }
-        if ((priority ?? 0) > running.priority) await db.ai_tasks.update(running.id, { priority: priority! });
+        if ((priority ?? 0) > running.priority || (force && !running.force)) await db.ai_tasks.update(running.id, { priority: Math.max(running.priority, priority ?? 0), ...(force && { force }) });
         return { task: running, fresh: false };
       }
       if (auto) {
@@ -347,6 +348,7 @@ export function createAiService(deps: AiServiceDeps): AiService {
       }
       if (!profile) {
         await patchTask(task.id, 'queued', { status: 'failed', error: reason });
+        deps.onSettled?.(task.userId);
         continue;
       }
       if (at === null || at > now()) {
@@ -392,6 +394,8 @@ export function createAiService(deps: AiServiceDeps): AiService {
         } catch (e) {
           throw new AiError('fatal', truncated ? '回答被截断，请在配置里调大输出上限' : (e as Error).message);
         }
+        // 已取消（例如刚清空了全部数据）：不能再往回写
+        if (signal.aborted) return;
         // 先存缓存：之后即使中断，重跑也不会再花钱
         if (s.ai.resultDays > 0) {
           await db.ai_tasks.update(task.id, { force: false });

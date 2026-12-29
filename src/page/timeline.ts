@@ -38,15 +38,18 @@ export function startTimeline(isValid: () => boolean) {
     return true;
   }
   /** 节点会被虚拟列表复用，签名里带推文 ID，换了内容就重画 */
-  const drawn = new WeakMap<Element, { sig: string; hosts: Element[]; tries: number }>();
+  const drawn = new WeakMap<Element, { sig: string; hosts: Element[]; tries: number; missed?: boolean }>();
   /** X 会在加载后重建推文内部，把我们画的一起清掉；同样内容最多补画这么多次，免得和页面来回拉锯 */
   const MAX_REDRAW = 6;
   const dirty = new Set<HTMLElement>();
   let outbox: Envelope[] = [];
   let page = { scanned: new Set<string>(), marked: new Set<string>(), hidden: new Set<string>() };
 
+  /** 扩展更新或停用后，旧脚本什么都不再做 */
+  let stopped = false;
+  const undo: (() => void)[] = [];
   const send = async <T>(msg: PageRequest): Promise<T | null> => {
-    if (!isValid()) return null;
+    if (stopped || !isValid()) return null;
     try { return (await chrome.runtime.sendMessage(msg)) as T; } catch { return null; }
   };
   const call = async <M extends ApiMethod>(method: M, ...args: Parameters<AppApi[M]>): Promise<Awaited<ReturnType<AppApi[M]>>> => {
@@ -63,7 +66,7 @@ export function startTimeline(isValid: () => boolean) {
     const r = await send<ViewsReply>({ type: 'ingest', viewer, visiting: dom.profileHandle() ?? (dom.focalId() ? (location.pathname.split('/')[1] ?? '').toLowerCase() : null), items });
     if (r) accept(r.views);
   }, 30);
-  listen<Envelope>(EV.batch, (env) => {
+  undo.push(listen<Envelope>(EV.batch, (env) => {
     if (!env?.batch || !Array.isArray(env.batch.tweets) || !Array.isArray(env.batch.users)) return;
     if (env.batch.list) gotList = true;
     const reposted = new Set(env.batch.tweets.filter((t) => t.isRetweet).map((t) => t.refTweetId));
@@ -75,7 +78,7 @@ export function startTimeline(isValid: () => boolean) {
     for (const k of facts.keys()) { if (facts.size <= MAX_FACTS) break; facts.delete(k); }
     outbox.push(env);
     flush();
-  });
+  }));
   const viewSig = (v: VerdictView | null) => (v ? JSON.stringify([v.classification, v.by, v.aiScore, v.humanScore, v.brief, v.pending, v.prolific, v.tier, v.viewerFollows, v.coverage >= 0.4, v.reasons]) : '');
   function accept(list: VerdictView[]) {
     if (!list.length) return;
@@ -88,7 +91,7 @@ export function startTimeline(isValid: () => boolean) {
 
   // ---- 画标记 ----
   const draw = frame(() => {
-    if (!settings) return;
+    if (!settings || stopped) return;
     const posts = [...dirty].filter((p) => p.isConnected);
     dirty.clear();
     const ask = new Set<string>();
@@ -117,7 +120,8 @@ export function startTimeline(isValid: () => boolean) {
     const sig = [ref.id, epoch, fact ? 1 : 0, images ? 1 : 0, revealed.has(ref.id), location.pathname, viewSig(view), ...dom.quotesIn(post).map((q) => viewSig(views.get(q.handle.toLowerCase()) ?? null))].join('|');
     const last = drawn.get(post);
     const same = last?.sig === sig;
-    if (same && last.hosts.every((x) => x.isConnected)) return;
+    // 该画却没画上（作者那一行还没渲染出来）的，不算画好
+    if (same && last.hosts.every((x) => x.isConnected) && !(last.missed && dom.nameRow(post))) return;
     if (same && last.tries >= MAX_REDRAW) {
       // 折叠条老被 X 清掉时，宁可把推文放出来，也不能只剩一片空白
       const box = dom.holderOf(post);
@@ -125,7 +129,8 @@ export function startTimeline(isValid: () => boolean) {
       return;
     }
     const hosts: Element[] = [];
-    drawn.set(post, { sig, hosts, tries: same ? last.tries + 1 : 0 });
+    const mark: { sig: string; hosts: Element[]; tries: number; missed?: boolean } = { sig, hosts, tries: same ? last.tries + 1 : 0 };
+    drawn.set(post, mark);
 
     const visiting = focal === ref.id || dom.profileHandle() === key;
     const now = Date.now();
@@ -153,7 +158,7 @@ export function startTimeline(isValid: () => boolean) {
     const reasons = d.reason === 'disclosed' || view?.by === 'user' ? [why] : (view?.reasons ?? []);
     const brief = d.reason === 'disclosed' ? (fact?.ai === 'tag' ? t.taggedBrief : t.disclosedBrief) : view?.by === 'user' ? t.byUser : (view?.brief ?? '');
     const c: Conclusion = { label, cls, reasons, brief, handle: ref.handle, view };
-    const put = (el: Element, how: (el: Element) => void) => { how(el); if (el.isConnected) hosts.push(el); };
+    const put = (el: Element, how: (el: Element) => void) => { how(el); if (el.isConnected) hosts.push(el); else mark.missed = true; };
     let labelled = false;
     if (isFocal) {
       // 详情页是特意点进来看的，没有风险标记也给出结论
@@ -262,7 +267,7 @@ export function startTimeline(isValid: () => boolean) {
   let visited: string | null = null;
   function paintProfile() {
     const s = settings;
-    if (!s) return;
+    if (!s || stopped) return;
     const key = dom.profilePage();
     if (key !== visited) { visited = key; if (key && key !== viewer && isActive(s, Date.now())) void send({ type: 'visit', handle: key }); }
     const drop = () => { profile?.hosts.forEach((x) => x.remove()); profile = null; };
@@ -324,7 +329,15 @@ export function startTimeline(isValid: () => boolean) {
     if (now && now !== viewer) { viewer = now; views.clear(); asked.clear(); epoch++; }
     redrawAll();
   }
-  function stop() { observer.disconnect(); closeOpenCard(); profile?.hosts.forEach((x) => x.remove()); for (const p of dom.postsIn(document.body)) clear(p, dom.holderOf(p)); }
+  function stop() {
+    stopped = true;
+    undo.forEach((f) => f());
+    clearTimeout(resume); clearInterval(ticking);
+    observer.disconnect(); closeOpenCard(); profile?.hosts.forEach((x) => x.remove()); for (const p of dom.postsIn(document.body)) clear(p, dom.holderOf(p));
+    // 引用框上的隐藏标记、样式表和小窗口的提示条也要撤，否则内容会一直看不见
+    document.querySelectorAll('[data-xaf]').forEach((x) => x.removeAttribute('data-xaf'));
+    document.querySelectorAll('[data-xaf-ui]').forEach((x) => x.remove());
+  }
 
   function apply(s: PageSettings) {
     // 刚打开自动核对时，当前主页也要补查
@@ -341,7 +354,7 @@ export function startTimeline(isValid: () => boolean) {
     if (s.pausedUntil > Date.now()) resume = setTimeout(() => { epoch++; redrawAll(); }, Math.min(s.pausedUntil - Date.now() + 200, 2 ** 31 - 1));
   }
   let resume: ReturnType<typeof setTimeout> | undefined;
-  chrome.runtime.onMessage.addListener((msg: PageEvent, _s, reply: (r: PageStats) => void) => {
+  const onMessage = (msg: PageEvent, _s: chrome.runtime.MessageSender, reply: (r: PageStats) => void) => {
     if (msg.type === 'page-stats') reply({ scanned: page.scanned.size, marked: page.marked.size, hidden: page.hidden.size });
     else if (msg.type === 'collect') { const t = pageText(settings?.language ?? 'zh-CN'); setProgress(msg.handle, msg.end ? t.collected(msg.n, msg.end) : t.collecting(msg.n), !msg.end); }
     else if (msg.type === 'deep') onDeep(msg);
@@ -349,14 +362,27 @@ export function startTimeline(isValid: () => boolean) {
     else if (msg.type === 'changed') {
       if (msg.handles) msg.handles.forEach((x) => asked.delete(x)); else asked.clear();
       if (msg.settings) apply(msg.settings);
-      const stale = (msg.handles ?? [...views.keys()]).filter((x) => views.has(x) || msg.handles);
-      if (stale.length) void send<ViewsReply>({ type: 'views', viewer, handles: stale.slice(0, 500) }).then((r) => r && accept(r.views));
+      if (msg.handles) { if (msg.handles.length) void send<ViewsReply>({ type: 'views', viewer, handles: msg.handles.slice(0, 500) }).then((r) => r && accept(r.views)); }
+      // 全部都变了（改阈值、清空数据等）：只问眼前这些人，其余的丢掉，再见到时重新问
+      else {
+        const here = [...new Set([...dom.postsIn(document.body).flatMap((p) => [dom.refOf(p)?.handle, ...dom.quotesIn(p).map((q) => q.handle)]), dom.profileHandle()].flatMap((x) => (x ? [x.toLowerCase()] : [])))];
+        void send<ViewsReply>({ type: 'views', viewer, handles: here.slice(0, 500) }).then((r) => {
+          if (!r) return;
+          const kept = new Set(r.views.map((v) => v.handle.toLowerCase()));
+          for (const k of [...views.keys()]) if (!kept.has(k)) views.delete(k);
+          accept(r.views); epoch++; redrawAll();
+        });
+      }
     }
-  });
+  };
+  chrome.runtime.onMessage.addListener(onMessage);
+  // 扩展已停用时连这个接口都没了
+  undo.push(() => { try { chrome.runtime.onMessage.removeListener(onMessage); } catch { /* 已失效 */ } });
 
   emit(EV.ready);
-  listen(EV.hello, () => { emit(EV.ready); if (settings) emit(EV.config, { diagnostics: settings.diagnostics }); });
+  undo.push(listen(EV.hello, () => { emit(EV.ready); if (settings) emit(EV.config, { diagnostics: settings.diagnostics }); }));
   const begin = async () => {
+    if (stopped) return;
     document.head.append(h('style', { 'data-xaf-ui': 'style' }, PAGE_CSS));
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-href'] });
     viewer = dom.viewerHandle();

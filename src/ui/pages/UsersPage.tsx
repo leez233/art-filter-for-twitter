@@ -247,7 +247,7 @@ export function UsersPage({
                     <div className="flex items-center gap-2 min-w-0">
                       <Avatar handle={r.handle} size={26} />
                       <div className="min-w-0">
-                        <div className="font-medium text-[var(--text)] truncate max-w-[180px]">{r.name ?? r.handle}</div>
+                        <button type="button" className="block font-medium text-left text-[var(--text)] truncate max-w-[180px]" onClick={(e) => { e.stopPropagation(); setActiveId(r.id); }}>{r.name ?? r.handle}</button>
                         <div className="text-[11px] text-[var(--secondary)] truncate max-w-[180px]">@{r.handle}</div>
                       </div>
                     </div>

@@ -93,16 +93,36 @@ export function useTheme(theme: Settings['theme']): void {
   }, [theme]);
 }
 
+const isPlain = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** 把 was → v 之间真正改动的部分套到 cur 上，一层层往里比 */
+function onlyChanged(v: unknown, was: unknown, cur: unknown): unknown {
+  if (JSON.stringify(v) === JSON.stringify(was)) return cur;
+  if (!isPlain(v) || !isPlain(was) || !isPlain(cur)) return v;
+  const out: Record<string, unknown> = {};
+  for (const k of new Set([...Object.keys(cur), ...Object.keys(v)])) {
+    if (k in v) out[k] = onlyChanged(v[k], was[k], cur[k]);
+    else if (!(k in was)) out[k] = cur[k];
+  }
+  return out;
+}
+
 export function useSettings() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  /** latest：后台最近一次给的；shown：页面这次渲染用的 */
+  const latest = useRef<Settings | null>(null), shown = useRef<Settings | null>(null), queue = useRef<Promise<unknown>>(Promise.resolve());
+  shown.current = settings;
+  latest.current ??= settings;
 
   const reload = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const s = await uiApi.getSettings();
+      latest.current = s;
       setSettings(s);
     } catch (err) {
       setError(errorMessage(err));
@@ -115,10 +135,19 @@ export function useSettings() {
     void reload();
   }, [reload]);
 
-  const patch = useCallback(async (partial: Partial<Settings>): Promise<Settings> => {
-    const next = await uiApi.patchSettings(partial);
-    setSettings(next);
-    return next;
+  // 页面会把 ai、actions 整块交上来。连着改两项时，后一块里还是旧值，会把前一次盖掉，所以只取这次真正改了的那几项
+  const patch = useCallback((partial: Partial<Settings>): Promise<Settings> => {
+    const base = shown.current;
+    const p = queue.current.then(async () => {
+      const now = latest.current;
+      const merged = Object.fromEntries(Object.entries(partial).map(([k, v]) => [k, onlyChanged(v, base?.[k as keyof Settings], now?.[k as keyof Settings])])) as Partial<Settings>;
+      const next = await uiApi.patchSettings(merged);
+      latest.current = next;
+      setSettings(next);
+      return next;
+    });
+    queue.current = p.catch(() => {});
+    return p;
   }, []);
 
   return { settings, loading, error, reload, patch };

@@ -1,19 +1,22 @@
 name: 发布
 
-# 推送版本标签（如 v0.6.2）后：检查、构建、放到 Releases
+# 推送版本标签（如 v0.6.3）后：检查、构建、放到 Releases
 on:
   push:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  # 会运行第三方依赖的步骤只有只读权限
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -27,11 +30,30 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm run zip
+      - name: 写发布说明
+        run: |
+          mkdir out && mv dist/*-chrome.zip dist/*-edge.zip out/
+          v="${GITHUB_REF_NAME#v}"
+          awk -v h="## $v " 'index($0, "## ") == 1 { on = index($0, h) == 1; next } on' CHANGELOG.md > out/notes.md
+          printf '\n%s\n' 'Edge 下载 `-edge.zip`，Chrome 下载 `-chrome.zip`，安装步骤见 README。判断会出错，结果只供自己筛选时参考。' >> out/notes.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: out
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: out
       - name: 发布安装包
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          v="${GITHUB_REF_NAME#v}"
-          awk -v h="## $v " 'index($0, "## ") == 1 { on = index($0, h) == 1; next } on' CHANGELOG.md > notes.md
-          printf '\n%s\n' 'Edge 下载 `-edge.zip`，Chrome 下载 `-chrome.zip`，安装步骤见 README。判断会出错，结果只供自己筛选时参考。' >> notes.md
-          gh release create "$GITHUB_REF_NAME" dist/*-chrome.zip dist/*-edge.zip --verify-tag --title "$v" --notes-file notes.md
+        run: gh release create "$GITHUB_REF_NAME" out/*-chrome.zip out/*-edge.zip -R "$GITHUB_REPOSITORY" --verify-tag --title "${GITHUB_REF_NAME#v}" --notes-file out/notes.md

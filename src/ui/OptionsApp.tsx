@@ -134,7 +134,7 @@ export function OptionsApp() {
               {route === 'trusted' ? <TrustedPage settings={settings} lang={lang} onPatch={patch} onNotify={show} /> : null}
               {route === 'lists' ? <ListsPage lang={lang} onNotify={show} /> : null}
               {route === 'behavior' ? <BehaviorPage lang={lang} onNotify={show} /> : null}
-              {route === 'data' ? <DataPage settings={settings} lang={lang} onPatch={patch} onNotify={show} /> : null}
+              {route === 'data' ? <DataPage settings={settings} lang={lang} onPatch={patch} onNotify={show} onReload={reload} /> : null}
               {route === 'diagnostics' ? <DiagnosticsPage settings={settings} lang={lang} onPatch={patch} onNotify={show} /> : null}
               {route === 'about' ? <AboutPage settings={settings} lang={lang} onPatch={patch} onNotify={show} /> : null}
             </>

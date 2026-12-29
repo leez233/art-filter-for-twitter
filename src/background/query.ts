@@ -25,6 +25,12 @@ export async function queryIds(db: AppDb, q: UserQuery): Promise<string[]> {
     const base = db.verdicts.orderBy(sort);
     ids = await (desc ? base.reverse() : base).filter((v) => matchVerdict(v) && (!allowed || allowed.has(v.userId))).primaryKeys();
   }
+  // 索引里没有空值（粉丝数、日均发图未知的人），补在最后，免得人从列表里消失
+  if (sort !== 'handle' && sort !== 'lastSeen') {
+    const have = new Set(ids);
+    const [us, vs] = await Promise.all([search ? db.users.filter(matchUser).primaryKeys() : db.users.toCollection().primaryKeys(), verdictFilter ? db.verdicts.filter(matchVerdict).primaryKeys().then((l) => new Set(l)) : null]);
+    if (us.length > have.size || vs) ids = [...ids, ...us.filter((id) => !have.has(id) && (!vs || vs.has(id)))];
+  }
   if (!q.tier) return ids;
   // 发现页：标过"不合口味"的不再出现
   const no = new Set(await db.taste.filter((t) => !t.liked).primaryKeys());

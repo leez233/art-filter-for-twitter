@@ -3,8 +3,8 @@ import type { CaptureBatch } from '@/core/types';
 import { emit, EV, listen, type Envelope } from './channel';
 import { readFiberTweet, readRelayTweets } from './fiber';
 
-/** 私信、账号设置等与检测无关的响应不看 */
-const IGNORE_OPS = /dm|message|inbox|setting|account|password|session|payment|passkey|email|phone/i;
+/** 私信、通知、书签、屏蔽和静音名单、账号设置等私密或与检测无关的响应不看 */
+const IGNORE_OPS = /dm|message|inbox|chat|conversation|grok|notif|bookmark|mut(?:e|ing)|block|setting|account|password|session|payment|billing|passkey|email|phone|oauth|token|2fa/i;
 const MAX_BYTES = 20_000_000;
 
 let ready = false;

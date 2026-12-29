@@ -88,7 +88,7 @@ export const zhCNPages = {
     today: '今天还能请求',
     overLimit: '超过今天的上限，剩下的 {n} 位会排到明天。可在“AI API”页提高上限。',
     force: '忽略旧结果，全部重新请求',
-    forceDesc: '不勾选时，资料没变的人直接用 30 天内的旧结果，不花钱。',
+    forceDesc: '不勾选时，资料没变的人直接用保留期内的旧结果，不花钱。',
     start: '开始分析',
     starting: '正在加入队列…',
     done: '已排队 {queued} 位，沿用旧结果 {reused} 位，跳过 {skipped} 位。进度在“AI API”页查看，也可以在那里取消',

@@ -12,7 +12,7 @@ export function redact(v: unknown, key = '', depth = 0): unknown {
   }
   const d = dict(v);
   if (d) {
-    return Object.fromEntries(Object.entries(d).map(([k, x]) => [/^\d+$|^[\w-]*\d{6,}/.test(k) ? '<id>' : k.slice(0, 80), redact(x, k, depth + 1)]));
+    return Object.fromEntries(Object.entries(d).map(([k, x]) => [/^[A-Za-z_]\w{0,60}$/.test(k) && !/\d{6}/.test(k) ? k : '<id>', redact(x, k, depth + 1)]));
   }
   if (typeof v === 'string') return KEEP.has(key) && /^[\w-]{1,48}$/.test(v) && !/\d{5}/.test(v) ? v : /^\d{5,}$/.test(v) ? '<id>' : `<str:${v.length}>`;
   if (typeof v === 'number') return v === 0 ? 0 : `<num:1e${Math.floor(Math.log10(Math.abs(v)))}>`;

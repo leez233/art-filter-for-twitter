@@ -26,7 +26,8 @@ function shadow(kind: string, css: string, ...kids: Node[]): HTMLElement {
   for (const t of ['click', 'pointerdown', 'mousedown', 'keydown']) host.addEventListener(t, (e) => e.stopPropagation());
   return host;
 }
-const press = (fn: (e: Event) => void) => (e: Event) => { e.preventDefault(); e.stopPropagation(); fn(e); };
+/** 只认真人点的。网页脚本造出来的点击不理，免得它借我们的按钮改名单、花钱问模型 */
+const press = (fn: (e: Event) => void) => (e: Event) => { e.preventDefault(); e.stopPropagation(); if (e.isTrusted) fn(e); };
 
 /** 还没有结论时先占位 */
 export const waitBadge = (text: string): HTMLElement => shadow('wait', BADGE_CSS, h('span', { class: 'b wait', role: 'status' }, h('i', { class: 'dot', 'aria-hidden': 'true' }), text));
@@ -136,7 +137,8 @@ export function openCard(anchor: HTMLElement | null, view: VerdictView | null, h
     moveTo(from.left, above === null ? from.bottom + 6 : above - c.height);
   };
   const outside = (e: Event) => { if (self.mode !== 'docked' && !e.composedPath().includes(host)) close(); };
-  const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { close(); if (self.mode === 'docked') onDismiss?.(); else anchor?.focus(); } };
+  // 展开的下拉菜单按 Esc 只收菜单
+  const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !(e.composedPath()[0] instanceof HTMLSelectElement)) { close(); if (self.mode === 'docked') onDismiss?.(); else anchor?.focus(); } };
   const scroll = (e: Event) => { if (self.mode === 'hover' && !e.composedPath().includes(host)) close(); };
   let poll: ReturnType<typeof setTimeout> | undefined;
   let leaving: ReturnType<typeof setTimeout> | undefined;
@@ -184,10 +186,14 @@ export function openCard(anchor: HTMLElement | null, view: VerdictView | null, h
     bar.setPointerCapture(e.pointerId);
     const move = (m: PointerEvent) => { self.mode = 'docked'; self.moved = true; moveTo(m.clientX - dx, m.clientY - dy); };
     bar.addEventListener('pointermove', move);
-    bar.addEventListener('pointerup', () => {
+    // 切走窗口、弹出系统菜单时收到的是 cancel，也要松手，否则浮窗粘着鼠标跑
+    const drop = new AbortController();
+    const release = () => {
+      drop.abort();
       bar.removeEventListener('pointermove', move);
       if (self.moved) { const n = card.getBoundingClientRect(); dragged = { x: n.left, y: n.top }; }
-    }, { once: true });
+    };
+    for (const k of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) bar.addEventListener(k, release, { signal: drop.signal });
   });
   place();
   if (mode === 'pinned') card.focus({ preventScroll: true });
@@ -202,18 +208,18 @@ function cardBody(d: UserDetail | null, view: VerdictView | null, handle: string
     const v = d.verdict;
     const day = (ms: number | null) => (ms === null ? t.unknown : new Date(ms).toLocaleDateString());
     const top = [...v.evidence].sort((a, b) => b.weight - a.weight).filter((e) => level === 'full' || e.side !== 'context' || e.weight > 0).slice(0, level === 'full' ? 6 : level === 'medium' ? 3 : 2);
-    const select = h('select', { 'aria-label': t.setTo, change: (e) => { const c = (e.target as HTMLSelectElement).value as Classification; if (c) act.set(d.user.id, c).then(done, (x: Error) => { status.textContent = t.failed + x.message; }); } },
+    const select = h('select', { 'aria-label': t.setTo, change: (e) => { if (!e.isTrusted) return; const c = (e.target as HTMLSelectElement).value as Classification; if (c) act.set(d.user.id, c).then(done, (x: Error) => { status.textContent = t.failed + x.message; }); } },
       h('option', { value: '' }, t.setTo), ...CLASSES.map((c) => h('option', { value: c }, t.classes[c])));
     const working = d.aiTask?.status === 'queued' || d.aiTask?.status === 'running';
     const again = h('button', { type: 'button', disabled: working, click: press(() => {
       again.disabled = true;
-      notice = '';
+      notice = ''; if (!progress?.busy) progress = null;
       status.textContent = t.reanalyzing;
       act.reanalyze(d.user.id).then((r) => { if (r.modelSkipped) { notice = `${t.recomputed}${r.modelSkipped}`; current?.reload(); } }, (e: Error) => { again.disabled = false; status.textContent = t.failed + e.message; });
     }) }, t.reanalyze);
     const pixiv = h('button', { type: 'button', click: press(() => {
       pixiv.disabled = true;
-      notice = '';
+      notice = ''; if (!progress?.busy) progress = null;
       status.textContent = t.pixivBusy;
       act.checkPixiv(d.user.id).then(() => current?.reload(), (e: Error) => { pixiv.disabled = false; status.textContent = e.message; });
     }) }, t.pixiv);

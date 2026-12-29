@@ -1,6 +1,7 @@
 import type { Settings } from '@/core/settings';
 import { isGeneratorSize, isNeutral } from '@/core/detect/dimensions';
 import { maskBooth, readEvent } from '@/core/detect/events';
+import { nameMentionsAi } from '@/core/detect/text';
 import type { Dossier, XTweet } from '@/core/types';
 
 /** 提示词或输入结构有变化就加一，旧缓存随之失效 */
@@ -120,7 +121,7 @@ export function buildInput(d: Dossier, send: SendOptions): AiInput {
       bio: d.user.bio === null ? null : cut(r(d.user.bio), 600),
       sites: [...new Set(links.map((l) => cut(r(l), 200)))],
       professional: d.user.professional && cut(r(d.user.professional), 60),
-      name_mentions_ai: AI_WORDS.test(d.user.name ?? ''),
+      name_mentions_ai: nameMentionsAi(d.user.name ?? '', AI_WORDS),
       // 摊位多写在昵称里，昵称默认不发，所以只告诉模型有没有
       doujin_event_in_name_or_bio: readEvent(`${d.user.name ?? ''}\n${d.user.bio ?? ''}`)?.kind ?? null,
     };

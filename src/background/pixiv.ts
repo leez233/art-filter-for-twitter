@@ -1,4 +1,4 @@
-import type { PixivCheck, XUser } from '@/core/types';
+import type { PixivCheck } from '@/core/types';
 
 /**
  * 核对 Pixiv 上作者自己填的"是否 AI 生成"。只在用户点按钮时查，不带登录状态，一位画师两次请求。
@@ -9,13 +9,7 @@ const BASE = 'https://www.pixiv.net/ajax/user/';
 const SAMPLE = 48;
 const AI_ERA = Date.UTC(2022, 7, 22);
 
-export function pixivIdOf(u: Pick<XUser, 'bio' | 'website' | 'links'>): string | null {
-  for (const s of [...u.links, u.website ?? '', u.bio ?? '']) {
-    const m = /pixiv\.net\/(?:[a-z]{2}\/)?(?:users\/|member\.php\?(?:[^\s#]*&)?id=|u\/)(\d{1,12})/i.exec(s);
-    if (m) return m[1]!;
-  }
-  return null;
-}
+export { pixivIdOf } from '@/core/pixiv';
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

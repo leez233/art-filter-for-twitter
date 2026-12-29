@@ -26,6 +26,8 @@ export type TweetRecord = XTweet & { mediaKeys: string[]; seenAt: number };
 export type EdgeRecord = SocialEdge;
 /** 列表页要排序筛选的字段平铺在外面；sources 供按证据筛选 */
 export type VerdictRecord = Verdict & {
+  /** 按哪个登录账号算的：“你认识的关注者”等因人而异。0.6.3 之前的记录没有 */
+  viewer?: string | null;
   sources: string[]; mediaPerDay30: number | null; trustedFollowers: number;
   /** 发现标签；0.2.0 之前的记录没有，重算后补上 */
   tier?: Tier | null; discoverScore?: number; discovery?: Discovery;

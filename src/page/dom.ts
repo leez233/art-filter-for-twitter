@@ -38,7 +38,7 @@ export function refOf(post: Element): PostRef | null {
 function focalRef(post: Element): PostRef | null {
   const id = focalId();
   if (!id || !post.querySelector(`a[href*="/status/${id}"]`)) return null;
-  const handle = profileLinks(post)[0]?.getAttribute('href')?.slice(1);
+  const handle = STATUS.exec(location.pathname)?.[1] ?? profileLinks(post)[0]?.getAttribute('href')?.slice(1);
   return handle ? { handle, id } : null;
 }
 const profileLinks = (post: Element) => [...post.querySelectorAll('a[href]')].filter((a) => HANDLE.test(a.getAttribute('href')!.slice(1)) && a.getAttribute('href')!.startsWith('/'));
@@ -58,7 +58,9 @@ export const nameRow = (post: Element) => post.querySelector<HTMLElement>('[data
   ?? profileLinks(post).find((a) => a.textContent?.trim() && !a.textContent.trim().startsWith('@'))?.parentElement ?? null;
 /** 紧跟在 @id 后面、日期前面放标签；找不到 @id 就放昵称行末尾 */
 export function placeAfterId(post: Element, el: Element) {
-  const link = profileLinks(post).find((a) => a.textContent?.trim().startsWith('@') && !insideQuote(a, post));
+  // 只认作者自己的 @id。正文里也会 @别人，贴到那儿就成了说别人用 AI
+  const who = `/${refOf(post)?.handle ?? ''}`.toLowerCase();
+  const link = profileLinks(post).find((a) => a.textContent?.trim().startsWith('@') && a.getAttribute('href')!.toLowerCase() === who && !insideQuote(a, post));
   if (!link) { nameRow(post)?.append(el); return; }
   // 旧版界面给 @id 单独套了竖排的容器，直接放在链接后面会掉到下一行。往外找到横排的那一层再放
   let n: Element = link;
