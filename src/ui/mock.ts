@@ -5,6 +5,8 @@ import { CLASSES } from '@/core/types';
 import type { Classification } from '@/core/types';
 import {
   INITIAL_BUILTIN_RULES,
+  createMockAccuracyExport,
+  createMockAccuracyReport,
   createSeedDetails,
   createSeedDiagnostics,
   createSeedOverrides,
@@ -15,6 +17,18 @@ import {
 
 let settings: Settings = structuredClone({
   ...DEFAULT_SETTINGS,
+  customRules: [
+    {
+      id: 'custom-mock-1',
+      name: '示例：简介含常见提示词站',
+      enabled: true,
+      target: 'bio',
+      pattern: 'promptbase',
+      isRegex: false,
+      side: 'ai',
+      weight: 30,
+    },
+  ],
   ai: {
     ...DEFAULT_SETTINGS.ai,
     mode: 'manual',
@@ -367,12 +381,11 @@ export const mockApi: AppApi = {
     return JSON.stringify({ redacted: true, generatedAt: Date.now(), fields: { user: ['id', 'handle', 'bio', 'media', 'followers'], tweet: ['id', 'text', 'media', 'aiDisclosed'] } }, null, 2);
   },
 
-  // 占位，由界面任务换成预览数据
-  async getAccuracyStats() {
-    throw new Error('误判统计还没有实现');
+  async getAccuracyStats(opts) {
+    return createMockAccuracyReport(opts.includeImported);
   },
 
-  async exportAccuracyStats() {
-    throw new Error('误判统计还没有实现');
+  async exportAccuracyStats(opts) {
+    return createMockAccuracyExport(opts.includeImported);
   },
 };
