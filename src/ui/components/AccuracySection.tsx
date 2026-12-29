@@ -40,14 +40,16 @@ function RuleSummaryTable({
   customRules: Settings['customRules'];
   lang: Lang;
 }) {
-  const a = getMessages(lang).diagnostics.accuracy;
+  const m = getMessages(lang);
+  const a = m.diagnostics.accuracy;
+  const visibleRows = rows.filter((r) => r.mismatched > 0);
   return (
     <div className="space-y-2">
       <div>
         <h4 className="text-[13px] font-semibold text-[var(--text)] m-0">{title}</h4>
         <p className="text-[11px] text-[var(--secondary)] mt-0.5 mb-0">{description}</p>
       </div>
-      {rows.length === 0 ? (
+      {visibleRows.length === 0 ? (
         <EmptyState label={a.rulesEmpty} />
       ) : (
         <div className="border border-[var(--border)] rounded-md overflow-x-auto">
@@ -55,12 +57,13 @@ function RuleSummaryTable({
             <thead className="bg-[var(--surface)] border-b border-[var(--border)] text-[var(--secondary)]">
               <tr>
                 <th scope="col" className="px-3 py-2 font-medium">{a.colRule}</th>
+                <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">{a.colRuleSide}</th>
                 <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">{a.colRuleMismatched}</th>
                 <th scope="col" className="px-3 py-2 font-medium whitespace-nowrap">{a.colRuleMatched}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
-              {rows.map((r) => {
+              {visibleRows.map((r) => {
                 const name = resolveRuleName(r.code, builtinMap, customRules);
                 return (
                   <tr key={r.code}>
@@ -74,6 +77,7 @@ function RuleSummaryTable({
                         <span className="font-mono text-[var(--text)]">{r.code}</span>
                       )}
                     </td>
+                    <td className="px-3 py-2 whitespace-nowrap text-[var(--secondary)]">{m.sides[r.side]}</td>
                     <td className="px-3 py-2 font-semibold">{formatInt(r.mismatched)}</td>
                     <td className="px-3 py-2 text-[var(--secondary)]">{formatInt(r.matched)}</td>
                   </tr>
@@ -100,10 +104,12 @@ export function AccuracySection({
   const a = m.diagnostics.accuracy;
 
   const [includeImported, setIncludeImported] = useState(false);
+  const [hasRun, setHasRun] = useState(false);
   const [report, setReport] = useState<AccuracyReport | null>(null);
   const [builtinRules, setBuiltinRules] = useState<BuiltinRule[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [statusText, setStatusText] = useState('');
   const [exporting, setExporting] = useState(false);
   const [showAllMismatches, setShowAllMismatches] = useState(false);
   const [activeUserId, setActiveUserId] = useState<string | null>(null);
@@ -120,8 +126,10 @@ export function AccuracySection({
 
   const runStats = useCallback(async (withImported: boolean) => {
     const reqId = ++reqIdRef.current;
+    setHasRun(true);
     setLoading(true);
     setError(null);
+    setStatusText(a.statusRunning);
     try {
       const [nextReport, rules] = await Promise.all([
         uiApi.getAccuracyStats({ includeImported: withImported }),
@@ -130,22 +138,26 @@ export function AccuracySection({
       if (reqId !== reqIdRef.current) return;
       setReport(nextReport);
       if (rules) setBuiltinRules(rules);
+      setStatusText(formatTemplate(a.statusDone, { total: formatInt(nextReport.total) }));
     } catch (err) {
       if (reqId !== reqIdRef.current) return;
       setError(errorMessage(err));
+      setStatusText(a.statusFailed);
     } finally {
       if (reqId === reqIdRef.current) setLoading(false);
     }
-  }, [builtinRules]);
+  }, [builtinRules, a.statusRunning, a.statusDone, a.statusFailed]);
 
   const handleToggleImported = (next: boolean) => {
+    if (loading) return;
     setIncludeImported(next);
-    if (report !== null) {
+    if (hasRun) {
       void runStats(next);
     }
   };
 
   const handleExport = async () => {
+    if (exporting || loading) return;
     setExporting(true);
     try {
       const json = await uiApi.exportAccuracyStats({ includeImported });
@@ -159,13 +171,19 @@ export function AccuracySection({
     }
   };
 
-  const focusCount = useMemo(
-    () => (report ? report.mismatches.filter((item) => item.focus).length : 0),
-    [report],
+  const currentReport = report && report.includeImported === includeImported ? report : null;
+
+  const focusTotal = useMemo(
+    () => (currentReport ? currentReport.misses.reduce((sum, item) => sum + item.count, 0) : 0),
+    [currentReport],
+  );
+  const focusItems = useMemo(
+    () => (currentReport ? currentReport.mismatches.filter((item) => item.focus) : []),
+    [currentReport],
   );
   const visibleMismatches = useMemo(
-    () => (report ? (showAllMismatches ? report.mismatches : report.mismatches.filter((item) => item.focus)) : []),
-    [report, showAllMismatches],
+    () => (currentReport ? (showAllMismatches ? currentReport.mismatches : focusItems) : []),
+    [currentReport, showAllMismatches, focusItems],
   );
 
   return (
@@ -184,21 +202,24 @@ export function AccuracySection({
           <Button
             size="sm"
             variant="primary"
-            disabled={loading}
-            onClick={() => void runStats(includeImported)}
+            aria-disabled={loading}
+            className={loading ? 'opacity-50 cursor-wait' : ''}
+            onClick={() => {
+              if (!loading) void runStats(includeImported);
+            }}
           >
-            {loading ? a.running : report ? a.rerunBtn : a.runBtn}
+            {loading ? a.running : hasRun ? a.rerunBtn : a.runBtn}
           </Button>
 
           <label
             htmlFor="acc-include-imported"
-            className="inline-flex items-center gap-1.5 text-xs text-[var(--text)] cursor-pointer select-none"
+            className={`inline-flex items-center gap-1.5 text-xs text-[var(--text)] select-none ${loading ? 'opacity-60 cursor-wait' : 'cursor-pointer'}`}
           >
             <input
               id="acc-include-imported"
               type="checkbox"
               checked={includeImported}
-              disabled={loading}
+              aria-disabled={loading}
               onChange={(e) => handleToggleImported(e.target.checked)}
             />
             <span>{a.includeImported}</span>
@@ -208,37 +229,41 @@ export function AccuracySection({
             <Button
               size="sm"
               variant="secondary"
-              disabled={exporting || loading}
+              aria-disabled={exporting || loading}
+              className={exporting || loading ? 'opacity-50 cursor-wait' : ''}
               onClick={() => void handleExport()}
             >
               {a.exportBtn}
             </Button>
             <span className="text-[11px] text-[var(--secondary)]">{a.exportNote}</span>
           </div>
+          <span role="status" aria-live="polite" className="sr-only">
+            {statusText}
+          </span>
         </div>
 
-        {loading && !report ? <LoadingState label={a.running} /> : null}
+        {loading && !currentReport ? <LoadingState label={a.running} /> : null}
         {error ? <ErrorState message={error} retryLabel={m.retry} onRetry={() => void runStats(includeImported)} /> : null}
 
-        {report ? (
+        {currentReport ? (
           <div className="space-y-5">
-            {report.viewer === null ? <Notice tone="warning">{a.noteNoViewer}</Notice> : null}
+            {currentReport.viewer === null ? <Notice tone="warning">{a.noteNoViewer}</Notice> : null}
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <StatCell label={a.statTotal} value={formatInt(report.total)} />
-              <StatCell label={a.statImported} value={formatInt(report.imported)} />
-              <StatCell label={a.statNoProfile} value={formatInt(report.noProfile)} />
-              <StatCell label={a.statPending} value={formatInt(report.pending)} />
+              <StatCell label={a.statTotal} value={formatInt(currentReport.total)} />
+              <StatCell label={a.statImported} value={formatInt(currentReport.imported)} />
+              <StatCell label={a.statNoProfile} value={formatInt(currentReport.noProfile)} />
+              <StatCell label={a.statPending} value={formatInt(currentReport.pending)} />
             </div>
 
-            {report.total === 0 ? (
+            {currentReport.total === 0 ? (
               <EmptyState label={a.empty} />
             ) : (
               <>
                 <div className="space-y-2">
                   <h3 className="text-sm font-semibold text-[var(--text)] m-0">{a.missesTitle}</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                    {report.misses.map((miss) => (
+                    {currentReport.misses.map((miss) => (
                       <StatCell
                         key={`${miss.manual}-${miss.auto}`}
                         label={`${classLabel(miss.manual, lang)} → ${classLabel(miss.auto, lang)}`}
@@ -280,7 +305,7 @@ export function AccuracySection({
                               {classLabel(row, lang)}
                             </th>
                             {CLASSES.map((col) => {
-                              const val = report.matrix[row]?.[col] ?? 0;
+                              const val = currentReport.matrix[row]?.[col] ?? 0;
                               const isDiag = row === col;
                               return (
                                 <td
@@ -325,7 +350,7 @@ export function AccuracySection({
                         aria-pressed={!showAllMismatches}
                         onClick={() => setShowAllMismatches(false)}
                       >
-                        {formatTemplate(a.mismatchesFocusOnly, { n: formatInt(focusCount) })}
+                        {formatTemplate(a.mismatchesFocusOnly, { n: formatInt(focusTotal) })}
                       </Button>
                       <Button
                         size="sm"
@@ -333,16 +358,25 @@ export function AccuracySection({
                         aria-pressed={showAllMismatches}
                         onClick={() => setShowAllMismatches(true)}
                       >
-                        {formatTemplate(a.mismatchesShowAll, { n: formatInt(report.mismatches.length) })}
+                        {formatTemplate(a.mismatchesShowAll, { n: formatInt(currentReport.mismatchTotal) })}
                       </Button>
                     </div>
                   </div>
 
-                  {report.mismatchTotal > report.mismatches.length ? (
+                  {!showAllMismatches && focusTotal > focusItems.length ? (
+                    <p className="text-[11px] text-[var(--secondary)] m-0">
+                      {formatTemplate(a.mismatchesFocusTruncated, {
+                        total: formatInt(focusTotal),
+                        shown: formatInt(focusItems.length),
+                      })}
+                    </p>
+                  ) : null}
+
+                  {showAllMismatches && currentReport.mismatchTotal > currentReport.mismatches.length ? (
                     <p className="text-[11px] text-[var(--secondary)] m-0">
                       {formatTemplate(a.mismatchesTruncated, {
-                        total: formatInt(report.mismatchTotal),
-                        shown: formatInt(report.mismatches.length),
+                        total: formatInt(currentReport.mismatchTotal),
+                        shown: formatInt(currentReport.mismatches.length),
                       })}
                     </p>
                   ) : null}
@@ -350,8 +384,8 @@ export function AccuracySection({
                   {visibleMismatches.length === 0 ? (
                     <EmptyState
                       label={
-                        !showAllMismatches && report.mismatches.length > 0
-                          ? formatTemplate(a.mismatchesEmptyFocusHint, { n: formatInt(report.mismatches.length) })
+                        !showAllMismatches && currentReport.mismatchTotal > 0
+                          ? formatTemplate(a.mismatchesEmptyFocusHint, { n: formatInt(currentReport.mismatchTotal) })
                           : a.mismatchesEmpty
                       }
                     />
@@ -449,7 +483,7 @@ export function AccuracySection({
                     <RuleSummaryTable
                       title={a.rulesHumanAsAiTitle}
                       description={a.rulesHumanAsAiDesc}
-                      rows={report.rules.humanAsAi}
+                      rows={currentReport.rules.humanAsAi}
                       builtinMap={builtinMap}
                       customRules={settings.customRules}
                       lang={lang}
@@ -457,7 +491,7 @@ export function AccuracySection({
                     <RuleSummaryTable
                       title={a.rulesAiAsHumanTitle}
                       description={a.rulesAiAsHumanDesc}
-                      rows={report.rules.aiAsHuman}
+                      rows={currentReport.rules.aiAsHuman}
                       builtinMap={builtinMap}
                       customRules={settings.customRules}
                       lang={lang}
@@ -475,7 +509,7 @@ export function AccuracySection({
         lang={lang}
         onClose={() => setActiveUserId(null)}
         onChanged={() => {
-          if (report) void runStats(includeImported);
+          if (hasRun) void runStats(includeImported);
         }}
         onNotify={onNotify}
       />

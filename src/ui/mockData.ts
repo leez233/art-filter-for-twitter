@@ -545,20 +545,23 @@ export function createMockAccuracyReport(includeImported: boolean): AccuracyRepo
       { manual: 'ai', auto: 'unknown', count: matrix.ai.unknown, total: aiTotal, rate: makeRate(matrix.ai.unknown, aiTotal) },
     ],
     mismatches,
-    mismatchTotal: mismatches.length,
+    mismatchTotal: CLASSES.reduce(
+      (sum, r) => sum + CLASSES.reduce((rowSum, c) => rowSum + (r === c ? 0 : matrix[r][c]), 0),
+      0,
+    ),
     rules: {
       humanAsAi: [
         { code: 'dimensions.sd.grid', side: 'ai', mismatched: includeImported ? 4 : 3, matched: 1 },
         { code: 'activity.media.burst', side: 'ai', mismatched: 2, matched: 2 },
         { code: 'custom.custom-mock-1', side: 'ai', mismatched: includeImported ? 2 : 1, matched: 0 },
+        { code: 'social.trusted.follow', side: 'human', mismatched: 1, matched: 9 },
+        { code: 'tweet.process.wip', side: 'human', mismatched: 0, matched: 12 },
       ],
-      aiAsHuman: (
-        [
-          { code: 'social.trusted.follow', side: 'human', mismatched: includeImported ? 2 : 1, matched: 0 },
-          { code: 'platform.human.comm', side: 'human', mismatched: 1, matched: 1 },
-          { code: 'custom.custom-legacy', side: 'human', mismatched: includeImported ? 1 : 0, matched: 0 },
-        ] satisfies AccuracyReport['rules']['aiAsHuman']
-      ).filter((r) => r.mismatched > 0),
+      aiAsHuman: [
+        { code: 'social.trusted.follow', side: 'human', mismatched: includeImported ? 2 : 1, matched: 0 },
+        { code: 'platform.human.comm', side: 'human', mismatched: 1, matched: 1 },
+        { code: 'custom.custom-legacy', side: 'human', mismatched: includeImported ? 1 : 0, matched: 0 },
+      ],
     },
   };
 }
