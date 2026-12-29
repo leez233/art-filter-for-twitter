@@ -14,7 +14,7 @@ export { briefOf } from './brief';
 export { platformsOf } from './platforms';
 export { mediaRate, BUILTIN_RULES };
 
-export const ENGINE_VERSION = 27;
+export const ENGINE_VERSION = 28;
 
 const DAY = 864e5;
 /** Stable Diffusion 公开发布 */
@@ -172,7 +172,7 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
   }
 
   // ---- 图片尺寸 ----
-  let sized = 0, gen = 0, example = '', areaImages = 0;
+  let sized = 0, gen = 0, example = '', areaImages = 0, genBulk = false;
   /** 每一档固定面积各有哪些图，横竖算同一种 */
   const tiers = new Map<number, string[]>();
   // 同一张图反复发只算一次
@@ -197,6 +197,10 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
     if (many && area) {
       areaImages = area.length;
       add('dimensions.generator', 70, 'strong', `${area.length} 张原创图长宽比不同，总像素却几乎一样，是模型按固定面积出图的特征，例如 ${[...new Set(area)].slice(0, 3).join('、')}`, genTweets);
+    } else if (gen >= 20 && genTweets.length >= 10 && gen / sized >= 0.7) {
+      // 几十张图绝大多数落在出图尺寸上：用户图库里 20 张以上的 41 位非 AI 画师没有一位如此
+      genBulk = true;
+      add('dimensions.generator', 80, 'strong', `${sized} 张原创图中有 ${gen} 张（${pct(gen / sized)}）是 AI 出图的尺寸或比例，分布在 ${genTweets.length} 条推文里，例如 ${example}`, genTweets);
     } else add('dimensions.generator', many ? 45 : 30, 'medium', `${sized} 张原创图中有 ${gen} 张（${pct(gen / sized)}）是 AI 出图的尺寸或比例，例如 ${example}`, genTweets);
   }
 
@@ -391,7 +395,7 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
   // 直接证据只有尺寸时最多疑似，产量不能帮它定论。文字模型看到的尺寸统计和规则是同一份，不算印证；看过图的才算。
   // 例外：10 张以上、长宽比各异而总像素相同，这种指纹真人画布凑不出来（用户图库 8587 张非 AI 图里没有一位画师以它为主），加上高产就够定论
   const direct = evidence.filter((e) => isDirect(e) && (e.source !== 'model' || m?.usedVision));
-  if (classification === 'ai' && areaImages < 10 && direct.length && direct.every((e) => e.code === 'dimensions.generator')) { classification = 'suspected_ai'; if (byRules.classification === 'ai') byRules.classification = 'suspected_ai'; }
+  if (classification === 'ai' && areaImages < 10 && !genBulk && direct.length && direct.every((e) => e.code === 'dimensions.generator')) { classification = 'suspected_ai'; if (byRules.classification === 'ai') byRules.classification = 'suspected_ai'; }
   // 没看图的模型手里只有简介和统计，规则都读过了：它单独不能把人判成手绘，也不能把规则的疑似抹掉。看过图的模型算新证据，可以
   const ownHuman = evidence.reduce((a, e) => a + (e.side === 'human' && e.source !== 'model' ? e.weight : 0), 0);
   if (m && classification !== byRules.classification && ((classification === 'human' && !m.usedVision && ownHuman < 15) || (classification === 'unknown' && ['ai', 'suspected_ai', 'mixed'].includes(byRules.classification) && !m.usedVision && ownHuman < 15))) classification = byRules.classification;

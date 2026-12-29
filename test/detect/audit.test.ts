@@ -49,7 +49,9 @@ describe('尺寸要别的直接证据才能定论', () => {
   const posts = (n: number, filler = 0) => [...times(n, (i) => tweet({ w: S[i % 5]![0], h: S[i % 5]![1], createdAt: NOW - (i % 25) * DAY })), ...times(filler, (i) => tweet({ w: 1024, h: 1024, createdAt: NOW - (i % 25) * DAY }))];
   it('固定面积只有几张，加上高产：仍是疑似', () => { const v = run({ tweets: posts(8, 42) }); expect(v.aiScore).toBeGreaterThanOrEqual(80); expect(v.classification).toBe('suspected_ai'); });
   it('固定面积 10 张以上，加上高产：判 AI', () => expect(run({ tweets: posts(50) }).classification).toBe('ai'));
-  it('普通出图比例再多、再高产：仍是疑似', () => expect(run({ tweets: times(50, (i) => tweet({ w: 832, h: 1216, createdAt: NOW - (i % 25) * DAY })) }).classification).toBe('suspected_ai'));
+  const plain = (n: number) => run({ tweets: times(n, (i) => tweet({ w: 832, h: 1216, createdAt: NOW - (i % 25) * DAY })) }).classification;
+  it('普通出图比例不到 20 张，再高产：仍是疑似', () => expect(plain(18)).toBe('suspected_ai'));
+  it('普通出图比例 20 张以上、分在很多条里：判 AI', () => expect(plain(50)).toBe('ai'));
   it('导出成 2048 的横幅不算', () => expect(codes(run({ tweets: [[2048, 1024], [2048, 768], [2048, 512], [2048, 1024], [2048, 768]].map(([w, h]) => tweet({ w, h })) }))).not.toContain('dimensions.generator'));
 });
 

@@ -201,11 +201,43 @@ export function readAiTalk(raw: string, nameRaw = ''): AiTalk {
 }
 
 const TAG = /^(?:ai_?art.*|ai_?イラスト.*|ai絵.*|ai生成.*|ai画像.*|ai_?girl.*|ai_?illust.*|ai美少女.*|aiグラビア.*|ai_?generated.*|ai_?waifu.*|ai_?anime.*|ai绘.*|ai繪.*|ai작화|ai그림.*|ai일러.*|stable_?diffusion.*|novel_?ai.*|niji_?journey.*|mid_?journey.*|comfy_?ui.*|pixai.*)$/i;
-const ANTI_TAG = /反対|反对|反對|禁止|不使用|学習|学习|嫌|撲滅|被害|不要|いらない|規制|問題|금지|반대|(?:theft|steal|ban|free|not?|ng)$/i;
+const ANTI_TAG = /反対|反对|反對|禁止|不使用|学習|学习|嫌|撲滅|被害|不要|いらない|規制|問題|금지|반대|is_?n[o']?t|not_?(?:art|real)|(?:theft|steal|ban|free|[_-]not?)$/i;
+/** 结尾的 NG 要自成一词：#AIイラストNG、#aiart_ng 算，#AIArtDrawing 不算 */
+const NG_TAIL = /(?:[^A-Za-z](?:ng|NG)|[a-z]NG)$/;
 export const isAiTag = (tag: string) => {
   const t = tag.normalize('NFKC').replace(/^#/, '');
-  return TAG.test(t) && !ANTI_TAG.test(t);
+  return TAG.test(t) && !ANTI_TAG.test(t) && !NG_TAIL.test(t) && !/^ai_?art_?ng$/i.test(t);
 };
+
+/** 正文里指着这张图说的话：单独成词的标注（AIイラスト／AIart），或“用 AI 生成的”这类动作。谈论 AI、工具公告不算 */
+const POST_CLAIM = new RegExp([
+  String.raw`(?<![\p{L}\p{N}])AI ?(?:イラスト|絵|art|illust(?:ration)?s?)(?![\p{L}\p{N}])`,
+  String.raw`(?:AI|${TOOL})(?:で|にて|を使って|を使用して|による)?(?:生成|作成|出力)(?:しました|した|してます|しています|です|イラスト|画像|(?![\p{L}\p{N}]))`,
+  String.raw`(?:用|由|使用) ?(?:AI|${TOOL}) ?(?:生成|绘制|繪製|画|畫|制作|製作|做)`,
+  String.raw`AI ?(?:生成|绘制|繪製|出图|出圖)(?:的|图|圖|(?![\p{L}\p{N}]))`,
+  String.raw`(?:made|generated|created|drawn|rendered) (?:with|by|using|in|on) (?:AI|${TOOL})(?![\p{L}\p{N}])`,
+  String.raw`(?<![\p{L}\p{N}])AI[- ]generated(?![\p{L}\p{N}])`,
+].join('|'), 'iu');
+const SPLIT_TAG = /[#＃]\s+([^\s#＃]+)/gu;
+
+/**
+ * 这一条带图推文自己说没说是 AI 做的。页面的单帖处理和作者评分共用。
+ * x：X 的标记；tag：作者打了 AI 话题；text：正文写明。同一条里既有 AI 话题又在否认或反对时不算。
+ */
+export function postAiSource(t: { isRetweet: boolean; aiDisclosed: boolean | null; hashtags: string[]; text: string; media: unknown[] }): 'x' | 'tag' | 'text' | null {
+  if (t.isRetweet) return null;
+  if (t.aiDisclosed) return 'x';
+  if (!t.media.length) return null;
+  const raw = t.text.slice(0, 2000);
+  // 「# AIイラスト」中间多了空格，X 不认作话题，作者的意思是一样的
+  const tags = [...t.hashtags, ...[...raw.matchAll(SPLIT_TAG)].map((m) => m[1]!)];
+  const body = normalize(raw).replace(/[#＃]\s*[^\s#＃]+/gu, ' ');
+  const say = readAiTalk(body);
+  const denies = say?.kind === 'anti' || tags.some(isAntiAiTag) || tags.some((x) => !isAiTag(x) && TAG.test(x.normalize('NFKC')));
+  if (denies) return null;
+  if (tags.some(isAiTag)) return 'tag';
+  return say?.kind === 'explicit' && POST_CLAIM.test(body) ? 'text' : null;
+}
 export const isAntiAiTag = (tag: string) => {
   const t = tag.normalize('NFKC').replace(/^#/, '');
   return /^(?:no_?(?:to_?)?(?:gen)?ai(?:art)?|not_?ai|anti_?ai|human_?art(?:ist)?|created_?without_?ai|ai学習禁止|ai(?:イラスト|絵|art)?(?:反対|禁止|不使用)|生成ai反対)$/i.test(t);

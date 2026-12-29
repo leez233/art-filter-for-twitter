@@ -1,6 +1,6 @@
 import type { ApiMethod, AppApi, PageStats, VerdictView } from '@/app/api';
 import { decide, hideQuote, isActive, showsLabel } from '@/core/policy';
-import { isAiTag } from '@/core/detect/text';
+import { postAiSource } from '@/core/detect/text';
 import type { XTweet } from '@/core/types';
 import { emit, EV, listen, type Envelope } from './channel';
 import * as dom from './dom';
@@ -9,7 +9,7 @@ import { PAGE_CSS } from './style';
 import { conclusionLabel, pageText, type PageText } from './text';
 import { chip, deepBadge, setDeep, closeOpenCard, collectBar, foldBar, h, openCard, reasonLines, refreshOpenCard, setCardLevels, setProgress, toast, waitBadge, tierBadge, type CardActions, type Conclusion } from './ui';
 
-type Fact = Pick<XTweet, 'isReply'> & { reposted: boolean; images: boolean; /** x：X 的标记；tag：作者自己打了 AI 话题 */ ai: 'x' | 'tag' | null };
+type Fact = Pick<XTweet, 'isReply'> & { reposted: boolean; images: boolean; /** x：X 的标记；tag：作者自己打了 AI 话题；text：正文写明 */ ai: 'x' | 'tag' | 'text' | null };
 const MAX_FACTS = 6000;
 
 /** 隔离世界里的主控：转发采集数据给后台，把结论画到推文上 */
@@ -71,7 +71,7 @@ export function startTimeline(isValid: () => boolean) {
     if (env.batch.list) gotList = true;
     const reposted = new Set(env.batch.tweets.filter((t) => t.isRetweet).map((t) => t.refTweetId));
     for (const t of env.batch.tweets) {
-      facts.set(t.id, { isReply: t.isReply, reposted: reposted.has(t.id) || (facts.get(t.id)?.reposted ?? false), images: t.media.some((m) => m.type === 'photo'), ai: t.isRetweet ? null : t.aiDisclosed ? 'x' : t.media.length && t.hashtags.some(isAiTag) ? 'tag' : null });
+      facts.set(t.id, { isReply: t.isReply, reposted: reposted.has(t.id) || (facts.get(t.id)?.reposted ?? false), images: t.media.some((m) => m.type === 'photo'), ai: postAiSource(t) });
       needed.delete(t.id);
     }
     // Map 按插入顺序，先丢最早的
@@ -117,7 +117,7 @@ export function startTimeline(isValid: () => boolean) {
     if (judged && !view && Date.now() - (asked.get(key) ?? 0) > 30_000) { asked.set(key, Date.now()); ask.add(key); }
     if (!fact) needed.add(ref.id);
 
-    const sig = [ref.id, epoch, fact ? 1 : 0, images ? 1 : 0, revealed.has(ref.id), location.pathname, viewSig(view), ...dom.quotesIn(post).map((q) => viewSig(views.get(q.handle.toLowerCase()) ?? null))].join('|');
+    const sig = [ref.id, epoch, fact ? 1 : 0, fact?.ai ?? '', images ? 1 : 0, revealed.has(ref.id), location.pathname, viewSig(view), ...dom.quotesIn(post).map((q) => viewSig(views.get(q.handle.toLowerCase()) ?? null))].join('|');
     const last = drawn.get(post);
     const same = last?.sig === sig;
     // 该画却没画上（作者那一行还没渲染出来）的，不算画好
@@ -152,11 +152,11 @@ export function startTimeline(isValid: () => boolean) {
     const t = pageText(s.language);
     const cls = d.reason === 'disclosed' ? 'ai' : (view?.classification ?? 'unknown');
     const label = d.reason === 'disclosed' ? t.disclosed : t.classes[cls];
-    const why = d.reason === 'disclosed' ? (fact?.ai === 'tag' ? t.taggedWhy : t.disclosedWhy) : view?.by === 'user' ? t.byUser : (view?.reasons.join('；') ?? '');
+    const why = d.reason === 'disclosed' ? (fact?.ai === 'tag' ? t.taggedWhy : fact?.ai === 'text' ? t.statedWhy : t.disclosedWhy) : view?.by === 'user' ? t.byUser : (view?.reasons.join('；') ?? '');
     const act = actionsFor(ref.handle);
     const isFocal = focal === ref.id;
     const reasons = d.reason === 'disclosed' || view?.by === 'user' ? [why] : (view?.reasons ?? []);
-    const brief = d.reason === 'disclosed' ? (fact?.ai === 'tag' ? t.taggedBrief : t.disclosedBrief) : view?.by === 'user' ? t.byUser : (view?.brief ?? '');
+    const brief = d.reason === 'disclosed' ? (fact?.ai === 'tag' ? t.taggedBrief : fact?.ai === 'text' ? t.statedBrief : t.disclosedBrief) : view?.by === 'user' ? t.byUser : (view?.brief ?? '');
     const c: Conclusion = { label, cls, reasons, brief, handle: ref.handle, view };
     const put = (el: Element, how: (el: Element) => void) => { how(el); if (el.isConnected) hosts.push(el); else mark.missed = true; };
     let labelled = false;
