@@ -1,6 +1,8 @@
 import { NO_DISCOVERY } from '@/core/discover';
-import type { AiTaskView, AiUsageDay, BuiltinRule, Diagnostics, TrustedArtist, UserDetail } from '@/app/api';
-import type { Override } from '@/core/types';
+import { ACCURACY_MIN_SAMPLE } from '@/app/api';
+import type { AccuracyReport, AiTaskView, AiUsageDay, BuiltinRule, Diagnostics, TrustedArtist, UserDetail } from '@/app/api';
+import { CLASSES } from '@/core/types';
+import type { Classification, Evidence, Override } from '@/core/types';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -354,4 +356,245 @@ export function createSeedDiagnostics(): Diagnostics {
     disclosureSources: { UserDeclared: 7, C2paClient: 3, GrokSignature: 1 },
     parse: { errors: 1, totalMs: 148, maxMs: 14, bytes: 4_820_100 },
   };
+}
+
+function emptyMatrix(): Record<Classification, Record<Classification, number>> {
+  return Object.fromEntries(
+    CLASSES.map((row) => [row, Object.fromEntries(CLASSES.map((col) => [col, 0]))]),
+  ) as Record<Classification, Record<Classification, number>>;
+}
+
+function makeRate(count: number, total: number): number | null {
+  return total >= ACCURACY_MIN_SAMPLE ? count / total : null;
+}
+
+export function createMockAccuracyReport(includeImported: boolean): AccuracyReport {
+  const matrix = emptyMatrix();
+
+  // Base (without imported): human = 26 (>= 20), ai = 14 (< 20), mixed = 2, reposter = 1 => total = 43
+  matrix.human.human = 18;
+  matrix.human.ai = 1;
+  matrix.human.suspected_ai = 3;
+  matrix.human.unknown = 4;
+
+  matrix.ai.ai = 11;
+  matrix.ai.human = 1;
+  matrix.ai.unknown = 2;
+
+  matrix.mixed.mixed = 1;
+  matrix.mixed.human = 1;
+
+  matrix.reposter.ai = 1;
+
+  if (includeImported) {
+    // Imported adds 12 profiled accounts: +4 human (total 30), +8 ai (total 22 >= 20) => total = 55
+    matrix.human.human += 3;
+    matrix.human.suspected_ai += 1;
+
+    matrix.ai.ai += 6;
+    matrix.ai.human += 1;
+    matrix.ai.unknown += 1;
+  }
+
+  const humanTotal = Object.values(matrix.human).reduce((s, n) => s + n, 0);
+  const aiTotal = Object.values(matrix.ai).reduce((s, n) => s + n, 0);
+  const total = CLASSES.reduce(
+    (sum, r) => sum + CLASSES.reduce((rowSum, c) => rowSum + matrix[r][c], 0),
+    0,
+  );
+
+  const baseMismatches: AccuracyReport['mismatches'] = [
+    {
+      userId: '900003',
+      handle: 'velvet_canvas99',
+      name: 'Velvet Canvas',
+      manual: 'human',
+      auto: 'suspected_ai',
+      by: 'rules',
+      aiScore: 58,
+      humanScore: 15,
+      coverage: 0.62,
+      codes: ['dimensions.sd.grid', 'activity.media.burst', 'custom.custom-mock-1'],
+      imported: false,
+      focus: true,
+    },
+    {
+      userId: '900007',
+      handle: 'mori_watercolor',
+      name: '森の透明水彩',
+      manual: 'human',
+      auto: 'ai',
+      by: 'rules',
+      aiScore: 72,
+      humanScore: 25,
+      coverage: 0.91,
+      codes: ['activity.media.burst', 'dimensions.sd.grid'],
+      imported: false,
+      focus: true,
+    },
+    {
+      userId: '900008',
+      handle: 'lin_sketchbook',
+      name: '林栖草图本',
+      manual: 'human',
+      auto: 'unknown',
+      by: 'rules',
+      aiScore: 0,
+      humanScore: 25,
+      coverage: 0.38,
+      codes: ['social.trusted.follow'],
+      imported: false,
+      focus: true,
+    },
+    {
+      userId: '900001',
+      handle: 'kiri_synthlab',
+      name: 'Kiri AI Studio',
+      manual: 'ai',
+      auto: 'human',
+      by: 'rules',
+      aiScore: 18,
+      humanScore: 55,
+      coverage: 0.88,
+      codes: ['social.trusted.follow', 'platform.human.comm'],
+      imported: false,
+      focus: true,
+    },
+    {
+      userId: '900004',
+      handle: 'atelier_hybrid',
+      name: 'Nao / Mixed Media',
+      manual: 'mixed',
+      auto: 'human',
+      by: 'model',
+      aiScore: 42,
+      humanScore: 55,
+      coverage: 0.78,
+      codes: ['platform.human.comm', 'social.trusted.follow'],
+      imported: false,
+      focus: false,
+    },
+    {
+      userId: '900005',
+      handle: 'daily_cat_reposts',
+      name: 'Cute Anime Archive',
+      manual: 'reposter',
+      auto: 'ai',
+      by: 'rules',
+      aiScore: 66,
+      humanScore: 0,
+      coverage: 0.71,
+      codes: ['activity.media.burst'],
+      imported: false,
+      focus: false,
+    },
+  ];
+
+  const importedMismatches: AccuracyReport['mismatches'] = includeImported
+    ? [
+        {
+          userId: '900002',
+          handle: 'haru_inkwork',
+          name: '春野ハル',
+          manual: 'human',
+          auto: 'suspected_ai',
+          by: 'rules',
+          aiScore: 48,
+          humanScore: 20,
+          coverage: 0.94,
+          codes: ['dimensions.sd.grid', 'custom.custom-mock-1'],
+          imported: true,
+          focus: true,
+        },
+        {
+          userId: '900006',
+          handle: 'pastel_prompt',
+          name: 'Pastel Dreams AI',
+          manual: 'ai',
+          auto: 'unknown',
+          by: 'rules',
+          aiScore: 20,
+          humanScore: 10,
+          coverage: 0.74,
+          codes: ['custom.custom-legacy'],
+          imported: true,
+          focus: true,
+        },
+      ]
+    : [];
+
+  const mismatches = [...baseMismatches, ...importedMismatches].sort(
+    (a, b) => Number(b.focus) - Number(a.focus),
+  );
+
+  return {
+    at: MOCK_NOW,
+    engineVersion: 1,
+    viewer: 'preview_viewer',
+    includeImported,
+    total,
+    imported: 12,
+    noProfile: 5,
+    pending: 9,
+    matrix,
+    misses: [
+      { manual: 'human', auto: 'ai', count: matrix.human.ai, total: humanTotal, rate: makeRate(matrix.human.ai, humanTotal) },
+      { manual: 'human', auto: 'suspected_ai', count: matrix.human.suspected_ai, total: humanTotal, rate: makeRate(matrix.human.suspected_ai, humanTotal) },
+      { manual: 'human', auto: 'unknown', count: matrix.human.unknown, total: humanTotal, rate: makeRate(matrix.human.unknown, humanTotal) },
+      { manual: 'ai', auto: 'human', count: matrix.ai.human, total: aiTotal, rate: makeRate(matrix.ai.human, aiTotal) },
+      { manual: 'ai', auto: 'unknown', count: matrix.ai.unknown, total: aiTotal, rate: makeRate(matrix.ai.unknown, aiTotal) },
+    ],
+    mismatches,
+    mismatchTotal: CLASSES.reduce(
+      (sum, r) => sum + CLASSES.reduce((rowSum, c) => rowSum + (r === c ? 0 : matrix[r][c]), 0),
+      0,
+    ),
+    rules: {
+      humanAsAi: [
+        { code: 'dimensions.sd.grid', side: 'ai', mismatched: includeImported ? 4 : 3, matched: 1 },
+        { code: 'activity.media.burst', side: 'ai', mismatched: 2, matched: 2 },
+        { code: 'custom.custom-mock-1', side: 'ai', mismatched: includeImported ? 2 : 1, matched: 0 },
+        { code: 'social.trusted.follow', side: 'human', mismatched: 1, matched: 9 },
+        { code: 'tweet.process.wip', side: 'human', mismatched: 0, matched: 12 },
+      ],
+      aiAsHuman: [
+        { code: 'social.trusted.follow', side: 'human', mismatched: includeImported ? 2 : 1, matched: 0 },
+        { code: 'platform.human.comm', side: 'human', mismatched: 1, matched: 1 },
+        { code: 'custom.custom-legacy', side: 'human', mismatched: includeImported ? 1 : 0, matched: 0 },
+      ],
+    },
+  };
+}
+
+export function createMockAccuracyExport(includeImported: boolean): string {
+  const report = createMockAccuracyReport(includeImported);
+  const weightByCode: Record<string, { side: Evidence['side']; weight: number }> = {
+    'dimensions.sd.grid': { side: 'ai', weight: 28 },
+    'activity.media.burst': { side: 'ai', weight: 20 },
+    'social.trusted.follow': { side: 'human', weight: 40 },
+    'platform.human.comm': { side: 'human', weight: 30 },
+  };
+  const samples = report.mismatches.map((m) => ({
+    manual: m.manual,
+    auto: m.auto,
+    by: m.by,
+    aiScore: m.aiScore,
+    humanScore: m.humanScore,
+    coverage: m.coverage,
+    evidence: m.codes.map((code) => {
+      const normalized = code.startsWith('custom.') ? 'custom' : code;
+      const meta = weightByCode[code] ?? { side: 'ai' as const, weight: 25 };
+      return { code: normalized, side: meta.side, weight: meta.weight };
+    }),
+  }));
+  return JSON.stringify(
+    {
+      format: 'art-filter-accuracy/1',
+      engineVersion: report.engineVersion,
+      includeImported: report.includeImported,
+      samples,
+    },
+    null,
+    2,
+  );
 }

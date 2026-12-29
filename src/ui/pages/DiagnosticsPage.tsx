@@ -3,6 +3,7 @@ import type { Diagnostics, FieldCoverage } from '@/app/api';
 import type { Settings } from '@/core/settings';
 import type { CaptureBatch } from '@/core/types';
 import { uiApi } from '@/ui/client';
+import { AccuracySection } from '@/ui/components/AccuracySection';
 import { ConfirmDialog } from '@/ui/components/ConfirmDialog';
 import { IconRefresh } from '@/ui/components/Icons';
 import { Button, EmptyState, ErrorState, LoadingState, Section, StatCell, Switch } from '@/ui/components/Primitives';
@@ -163,6 +164,8 @@ export function DiagnosticsPage({
         </Section>
       ) : null}
       <ConfirmDialog open={asking} title={m.diagnostics.rereadTitle} body={`${who.trim()}：${m.diagnostics.rereadConfirm}`} confirmLabel={m.diagnostics.rereadBtn} cancelLabel={m.cancel} busy={busy} onConfirm={() => void handleRereadUser()} onCancel={() => setAsking(false)} />
+
+      <AccuracySection settings={settings} lang={lang} onNotify={onNotify} />
 
       {loading && !diag ? <LoadingState label={m.loading} /> : null}
       {error && !diag ? <ErrorState message={error} retryLabel={m.retry} onRetry={() => void load()} /> : null}

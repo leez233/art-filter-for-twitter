@@ -4,7 +4,7 @@
  */
 import type { Discovery, Tier } from '@/core/discover';
 import type { CustomRule, Settings } from '@/core/settings';
-import type { CaptureBatch, Classification, EdgeKind, EvidenceSource, Override, PixivCheck, Snapshot, Verdict, XUser } from '@/core/types';
+import type { CaptureBatch, Classification, EdgeKind, Evidence, EvidenceSource, Override, PixivCheck, Snapshot, Verdict, XUser } from '@/core/types';
 
 /** 页面脚本渲染标记所需的最小信息 */
 export interface VerdictView {
@@ -122,6 +122,72 @@ export interface Diagnostics {
   parse: { errors: number; totalMs: number; maxMs: number; bytes: number };
 }
 
+/** 误判统计：某个手动分类少于这个人数时只给人数，不给百分比 */
+export const ACCURACY_MIN_SAMPLE = 20;
+export interface AccuracyOptions { /** 备注为“导入”的名单是否计入，默认 false */ includeImported: boolean }
+/** 重点关注的五种判错之一 */
+export interface AccuracyMiss {
+  manual: 'human' | 'ai';
+  auto: Classification;
+  count: number;
+  /** 分母：该手动分类计入的人数 */
+  total: number;
+  /** count / total；total 少于 ACCURACY_MIN_SAMPLE 时为 null */
+  rate: number | null;
+}
+export interface AccuracyMismatch {
+  userId: string; handle: string; name: string | null;
+  manual: Classification; auto: Classification;
+  /** 去掉手动指定后，结论是规则还是模型定的 */
+  by: 'rules' | 'model';
+  aiScore: number; humanScore: number; coverage: number;
+  /** 计分的规则代码，按权重从高到低 */
+  codes: string[];
+  imported: boolean;
+  /** 属于五项重点判错之一。界面默认只列这些，可切换为全部 */
+  focus: boolean;
+}
+export interface AccuracyRuleCount {
+  /** 原样的规则代码，自定义规则是 custom.<id> */
+  code: string;
+  side: Evidence['side'];
+  /** 这一组判错的人里，有几人命中 */
+  mismatched: number;
+  /** 同一手动分类、自动判断一致的人里，有几人命中。用来对照 */
+  matched: number;
+}
+/** 按方向分开，混在一起看不出哪条规则造成误伤 */
+export interface AccuracyRules {
+  /** 手动 human，自动 ai / suspected_ai。对照组：手动 human、自动 human */
+  humanAsAi: AccuracyRuleCount[];
+  /** 手动 ai，自动 human / unknown。对照组：手动 ai、自动 ai */
+  aiAsHuman: AccuracyRuleCount[];
+}
+/** 用手动指定当标准答案，对比去掉手动指定后的自动判断。手动改过的往往正是判错的人，不代表总体误判率 */
+export interface AccuracyReport {
+  at: number;
+  engineVersion: number;
+  /** 当前登录账号；没识别到为 null，此时只看 global */
+  viewer: string | null;
+  includeImported: boolean;
+  /** 计入统计的人数 */
+  total: number;
+  /** 备注为“导入”、本机有资料的人数。无论是否计入都给出 */
+  imported: number;
+  /** 有手动指定但本机没有此人资料 */
+  noProfile: number;
+  /** 只有用户名、还没遇到本人的导入条目 */
+  pending: number;
+  /** matrix[手动][自动] = 人数，7×7，没有的格子为 0 */
+  matrix: Record<Classification, Record<Classification, number>>;
+  /** 固定五项，顺序固定：human→ai、human→suspected_ai、human→unknown、ai→human、ai→unknown */
+  misses: AccuracyMiss[];
+  /** 手动与自动分类不同的人，最多 500 位，重点判错的排前面 */
+  mismatches: AccuracyMismatch[];
+  mismatchTotal: number;
+  rules: AccuracyRules;
+}
+
 export interface TrustedArtist { userId: string; handle: string; note: string; at: number; /** 插件自动加入的 */ auto?: boolean; /** 已读到此人关注、转发过多少人 */ followingKnown: number }
 export interface BuiltinRule { code: string; name: string; description: string; side: 'ai' | 'human' | 'mixed' | 'context'; source: EvidenceSource; defaultWeight: number }
 export type ImportResult = { added: number; updated: number; skipped: number };
@@ -188,6 +254,10 @@ export interface AppApi {
   resetDiagnostics(): Promise<void>;
   /** 脱敏样本：保留结构和字段有无，文字、ID、链接全部替换 */
   exportDebugSample(): Promise<string>;
+  /** 误判统计。只读：不写数据库、不联网、不调用模型 */
+  getAccuracyStats(opts: AccuracyOptions): Promise<AccuracyReport>;
+  /** 匿名 JSON：只有分类、分数、覆盖率、规则代码、方向、权重和结论来源，不含任何身份信息 */
+  exportAccuracyStats(opts: AccuracyOptions): Promise<string>;
 }
 export type ApiMethod = keyof AppApi;
 
