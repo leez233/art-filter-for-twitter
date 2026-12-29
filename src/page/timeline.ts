@@ -247,7 +247,7 @@ export function startTimeline(isValid: () => boolean) {
     if (m.step === 'done') d.end = () => {
       deeps.delete(key); epoch++; redrawAll();
       const v = views.get(key), t = pageText(settings!.language);
-      toast(`@${m.handle}：${m.note ?? (v && v.classification !== 'unknown' ? conclusionLabel(v, t).main : t.deepStill)}`);
+      toast(`@${m.handle}：${m.note ? t.say(m.note) : (v && v.classification !== 'unknown' ? conclusionLabel(v, t).main : t.deepStill)}`);
     };
     deeps.set(key, d);
     ticking ??= setInterval(tickDeep, TICK);

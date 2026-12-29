@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useModalFocus } from './useModalFocus';
 import type { UserDetail } from '@/app/api';
 import { CLASSES } from '@/core/types';
 import type { Classification } from '@/core/types';
@@ -28,6 +29,8 @@ export function UserDetailDrawer({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLDivElement | null>(null);
+  useModalFocus(!!userId, box);
   const [ovClass, setOvClass] = useState<Classification>('ai');
   const [ovNote, setOvNote] = useState('');
 
@@ -81,6 +84,8 @@ export function UserDetailDrawer({
 
   return (
     <div
+      ref={box}
+      tabIndex={-1}
       className="fixed inset-0 z-40 flex justify-end bg-black/40"
       role="dialog"
       aria-modal="true"

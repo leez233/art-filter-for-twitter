@@ -76,6 +76,7 @@ export function createKeyStore(storage: AiStorage) {
         const orphans = Object.keys(await area.get(null)).filter((k) => k.startsWith(KEY_PREFIX) && !ids.has(k.slice(KEY_PREFIX.length)));
         if (orphans.length) await area.remove(orphans);
       }
+      // 域名改过的密钥留着不删：它不会被发出去，留着才能提示“请重新填写密钥”，改回原域名也能接着用
       for (const p of settings.ai.profiles) await load(p);
     },
   };

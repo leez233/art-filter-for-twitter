@@ -43,3 +43,11 @@ export async function requestAiHostPermission(baseUrl: string): Promise<HostPerm
   }
   return { ok: true, origin };
 }
+
+/** 删掉或改了接口地址后，收回不再用到的域名权限 */
+export async function releaseUnusedAiOrigins(before: { baseUrl: string }[], after: { baseUrl: string }[]): Promise<void> {
+  if (typeof chrome === 'undefined' || !chrome.permissions?.remove) return;
+  const used = new Set(after.map((p) => parseAiOrigin(p.baseUrl)));
+  const gone = [...new Set(before.map((p) => parseAiOrigin(p.baseUrl)))].filter((o): o is string => !!o && !used.has(o));
+  if (gone.length) await chrome.permissions.remove({ origins: gone }).catch(() => false);
+}

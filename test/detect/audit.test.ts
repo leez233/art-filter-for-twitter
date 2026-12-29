@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildInput } from '@/ai/prompt';
 import { readAiTalk } from '@/core/detect/text';
 import { DEFAULT_SETTINGS } from '@/core/settings';
-import { codes, DAY, dossier, link, NOW, run, times, tweet } from './helpers';
+import { codes, DAY, dossier, link, model, NOW, run, times, tweet } from './helpers';
 
 const kind = (b: string, n = '') => readAiTalk(b, n)?.kind ?? null;
 
@@ -54,4 +54,14 @@ describe('告诉模型昵称是否提到 AI', () => {
   const says = (name: string) => buildInput(dossier({ user: { name, bio: '絵' } }), DEFAULT_SETTINGS.ai.send).profile!.name_mentions_ai;
   it.each(['山田@AI学習禁止', 'Hanako | No AI', 'Ai', 'Niji', 'Lora'])('不算：%s', (n) => expect(says(n)).toBe(false));
   it.each(['AI絵師たろう', 'AIart_taro AI', 'NovelAI 太郎'])('算：%s', (n) => expect(says(n)).toBe(true));
+});
+
+describe('模型单独不能洗白', () => {
+  const says = (p: object) => model({ classification: 'human', aiScore: 0, humanScore: 100, usedVision: false, ...p });
+  it('没有别的手绘证据：不判手绘', () => expect(run({ tweets: times(6, () => tweet()), model: says({}) }).classification).toBe('unknown'));
+  it('规则已判疑似，没看图的模型抹不掉；看过图的可以打成未知', () => {
+    const tweets = times(6, () => tweet({ w: 832, h: 1216 }));
+    expect(run({ tweets, model: says({}) }).classification).toBe('suspected_ai'); expect(run({ tweets, model: says({ usedVision: true }) }).classification).toBe('unknown');
+  });
+  it('本来就有手绘证据：模型可以帮着定论', () => expect(run({ user: { bio: '絵を描く人。AI学習禁止' }, tweets: times(6, () => tweet()), model: says({}) }).classification).toBe('human'));
 });

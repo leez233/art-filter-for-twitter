@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useModalFocus } from './useModalFocus';
 import type { BatchEstimate, BatchTarget } from '@/app/api';
 import { uiApi } from '@/ui/client';
 import { errorMessage, formatInt } from '@/ui/hooks';
@@ -14,6 +15,8 @@ export function BatchAnalyzeDialog({ target, lang, initialKind = 'text', onClose
   const [est, setEst] = useState<BatchEstimate | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLDivElement | null>(null);
+  useModalFocus(true, box);
 
   useEffect(() => {
     let active = true;
@@ -47,7 +50,7 @@ export function BatchAnalyzeDialog({ target, lang, initialKind = 'text', onClose
   ] : [];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="xaf-batch-title">
+    <div ref={box} className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="xaf-batch-title">
       <div className="w-full max-w-md rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] p-5 text-xs flex flex-col gap-4">
         <h3 id="xaf-batch-title" className="text-[15px] font-semibold m-0">{m.title}</h3>
         <fieldset className="border-0 p-0 m-0 flex gap-5">

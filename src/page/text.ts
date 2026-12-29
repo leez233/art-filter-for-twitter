@@ -29,8 +29,19 @@ const ja: typeof zh = {
   tiers: { newcomer: 'X新規', established: '実力派', rising: '注目' }, scoreRow: 'スコア', side: { ai: 'AI', human: '手描き' }, lean: { ai: 'AI寄り', human: '手描き寄り' }, noScore: '情報が少なく、まだスコアがありません', judging: '判定中', prolific: '高頻度の投稿', thin: '情報不足', deep: '詳しく分析', deepHint: '相手の作品をもっと読み込み、モデルで分析し直します。右下に小さなウィンドウが開きます', deepSteps: { queue: '待機中', collect: '作品を取得', covered: '隠れています、ここを押す', wait: 'Xのエラー、再試行待ち', circle: 'フォロワーを確認', pixiv: 'Pixivを確認', model: 'モデル分析', done: '完了' }, deepLost: '分析が中断しました。もう一度押してください', deepStill: '作品を追加で読みましたが、まだ判断できません', waiting: 'モデル分析中', more: 'すべて表示', collect: 'もっと読み込む', collectHint: '右下の小さなウィンドウで相手のメディア欄を読み込みます。このページは動きません', collecting: (n) => `小さなウィンドウで読み込み中：${n} 件。完全に隠さないでください…`, collected: (n, end) => `${{ bottom: '最後まで読みました', limit: '十分に読みました', empty: 'Xから内容が返りませんでした。後でもう一度お試しください', covered: 'ウィンドウが隠れたままなので止めました', closed: 'ウィンドウが閉じられました', error: 'Xの読み込みが止まりました。10分後にもう一度お試しください' }[end]}。計 ${n} 件。`, collectBar: '投稿を読み込んでいます。終わると自動で閉じます。完全に隠さないでください', noClue: '手がかりなし',
   noReason: 'まだ判断材料が足りません', scoreNote: 'スコアはルールの合計で、確率ではありません。', mark: 'AIにする', clear: '設定を取り消す', setTo: '変更…', pixiv: 'Pixivを確認', pixivBusy: 'Pixivを確認中…', pixivRow: 'Pixivの表示', pixivNone: '投稿なし', pixivOf: (a, h, n) => (a ? `AI ${a} / ${n} 件` : h ? `AIでない ${h} / ${n} 件` : `${n} 件とも未設定`), reanalyze: '再分析', reanalyzing: '再分析しています…', recomputed: '最新のルールで再計算しました。', modelWorking: 'モデルが分析中です。終わると自動で更新します…', modelFailed: 'モデルの分析に失敗しました：', failed: '失敗しました：', loading: '読み込み中…', close: '閉じる', drag: 'ドラッグで移動', trustArtist: '信頼する絵師に追加', untrust: '信頼を外す',
 };
-export type PageText = typeof zh;
-export const pageText = (l: Lang): PageText => ({ 'zh-CN': zh, en, ja })[l];
+/** 后台给的固定说明是中文的，英文和日文界面在这里换成对应的话；没收录的（多为接口报错）原样显示 */
+const FROM_BACKEND: Record<string, [en: string, ja: string]> = {
+  '没有开启 AI，只按规则重算': ['AI is off, so only the rules were applied', 'AI がオフのため、ルールだけで再判定しました'],
+  '最近已经分析过，或没有新的资料': ['Analyzed recently, or nothing new to look at', '最近分析したばかりか、新しい情報がありません'],
+  '正在自动核对…': ['Checking automatically…', '自動で確認中…'],
+  '有链接，核对功能没开启': ['Has a link; the Pixiv check is off', 'リンクあり。Pixiv の確認はオフです'],
+  '有链接，自动核对没开启': ['Has a link; automatic checking is off', 'リンクあり。自動確認はオフです'],
+  '有链接，还没核对': ['Has a link; not checked yet', 'リンクあり。まだ確認していません'],
+  'X 报错、停止加载了，只用已读到的作品分析。约 10 分钟后可以再试': ['X stopped loading, so only the posts already read were used. Try again in about 10 minutes', 'X が読み込みを止めたため、読めた分だけで分析しました。10 分ほどしてからもう一度お試しください'],
+  '没有成功': ['It did not work', 'うまくいきませんでした'],
+};
+export type PageText = typeof zh & { say(s: string): string };
+export const pageText = (l: Lang): PageText => ({ ...({ 'zh-CN': zh, en, ja })[l], say: (s) => (l === 'zh-CN' ? s : (FROM_BACKEND[s]?.[l === 'en' ? 0 : 1] ?? s)) });
 
 /** 另一边的分数也到这么高，说明证据互相矛盾，要一起显示 */
 const CONFLICT = 45;

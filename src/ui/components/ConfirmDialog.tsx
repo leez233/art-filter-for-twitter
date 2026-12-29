@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Button } from './Primitives';
+import { useModalFocus } from './useModalFocus';
 
 export function ConfirmDialog({
   open,
@@ -23,21 +24,26 @@ export function ConfirmDialog({
   onCancel: () => void;
 }) {
   const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const box = useRef<HTMLDivElement | null>(null);
+  // 调用方每次渲染都给新的 onCancel，不能因此重跑、把焦点抢回来
+  const cancel = useRef(onCancel);
+  cancel.current = onCancel;
+  useModalFocus(open, box);
 
   useEffect(() => {
     if (!open) return undefined;
-    cancelRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy) onCancel();
+      if (e.key === 'Escape' && !busy) cancel.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, busy, onCancel]);
+  }, [open, busy]);
 
   if (!open) return null;
 
   return (
     <div
+      ref={box}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       role="dialog"
       aria-modal="true"

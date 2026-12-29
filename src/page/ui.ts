@@ -34,7 +34,7 @@ export const waitBadge = (text: string): HTMLElement => shadow('wait', BADGE_CSS
 export interface DeepState { label: string; pct: number }
 /** 深入分析的小进度条。进度变化时直接改这里，不重画推文 */
 export function deepBadge(s: DeepState, onClick: () => void): HTMLElement {
-  const host = shadow('deep', BADGE_CSS, h('span', { class: 'b deep', role: 'progressbar', click: press(onClick), 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('span', { class: 'txt' }), h('span', { class: 'track' }, h('span', { class: 'fill' }))));
+  const host = shadow('deep', BADGE_CSS, h('span', { class: 'b deep', role: 'progressbar', tabindex: '0', click: press(onClick), keydown: (e) => { if ((e as KeyboardEvent).key === 'Enter' || (e as KeyboardEvent).key === ' ') press(onClick)(e); }, 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('span', { class: 'txt' }), h('span', { class: 'track' }, h('span', { class: 'fill' }))));
   setDeep(host, s);
   return host;
 }
@@ -43,6 +43,7 @@ export function setDeep(host: HTMLElement, s: DeepState) {
   r.querySelector('.txt')!.textContent = `${s.label} ${s.pct}%`;
   r.querySelector<HTMLElement>('.fill')!.style.width = `${s.pct}%`;
   r.querySelector('.deep')!.setAttribute('aria-valuenow', String(s.pct));
+  r.querySelector('.deep')!.setAttribute('aria-label', s.label);
 }
 /** 折叠后留下的细条。点哪里都能展开；到了处理线的账号多一个屏蔽按钮 */
 export const foldBar = (t: PageText, label: string, cls: Classification, handle: string, why: string, brief: string, on: { peek(): void; block: (() => void) | null }) =>
@@ -215,7 +216,7 @@ function cardBody(d: UserDetail | null, view: VerdictView | null, handle: string
       again.disabled = true;
       notice = ''; if (!progress?.busy) progress = null;
       status.textContent = t.reanalyzing;
-      act.reanalyze(d.user.id).then((r) => { if (r.modelSkipped) { notice = `${t.recomputed}${r.modelSkipped}`; current?.reload(); } }, (e: Error) => { again.disabled = false; status.textContent = t.failed + e.message; });
+      act.reanalyze(d.user.id).then((r) => { if (r.modelSkipped) { notice = `${t.recomputed}${t.say(r.modelSkipped)}`; current?.reload(); } }, (e: Error) => { again.disabled = false; status.textContent = t.failed + e.message; });
     }) }, t.reanalyze);
     const pixiv = h('button', { type: 'button', click: press(() => {
       pixiv.disabled = true;
@@ -239,7 +240,7 @@ function cardBody(d: UserDetail | null, view: VerdictView | null, handle: string
       [t.rate, d.rate.d30 === null ? t.unknown : t.perDay(d.rate.d30.toFixed(1))],
       [t.labels, t.of(d.disclosedTweets, d.seenTweets)],
       [t.trusted, t.people(d.trustedFollowers.length)],
-      ...(d.pixiv ? [[t.pixivRow, d.pixiv.checked ? t.pixivOf(d.pixiv.ai, d.pixiv.nonAi, d.pixiv.checked) : t.pixivNone] as [string, string]] : d.pixivState ? [[t.pixivRow, d.pixivState] as [string, string]] : []),
+      ...(d.pixiv ? [[t.pixivRow, d.pixiv.checked ? t.pixivOf(d.pixiv.ai, d.pixiv.nonAi, d.pixiv.checked) : t.pixivNone] as [string, string]] : d.pixivState ? [[t.pixivRow, t.say(d.pixivState)] as [string, string]] : []),
       [t.platforms, d.platforms.join('、') || t.none],
       [t.coverage, `${Math.round(v.coverage * 100)}%`],
       [t.checked, new Date(v.at).toLocaleString()],

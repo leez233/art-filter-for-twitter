@@ -186,6 +186,7 @@ export function createService(db: AppDb) {
       await notify([id]);
     } finally { pixivBusy.delete(id); }
   }
+  const autoAsked: number[] = [];
   const allIds = () => db.users.toCollection().primaryKeys();
 
   /** 整理一遍自动可信名单 */
@@ -268,7 +269,11 @@ export function createService(db: AppDb) {
         // 时间线上只为这次发了图的人叫模型；正在看的人不限
         const drew = new Set(batches.flatMap(({ b }) => b.tweets.filter((t) => !t.isRetweet && t.media.some((m) => m.type === 'photo')).map((t) => t.authorId)));
         const rank = (d: (typeof done)[number]) => (d.dossier.user.handle.toLowerCase() === visiting ? 8 : 0);
-        const ask = done.filter((d) => (!s.onlyWithImages || drew.has(d.dossier.user.id) || rank(d) > 0) && !d.dossier.override && !collector.busyWith(d.dossier.user.handle) && wantsModel(d.verdict, d.dossier, s.ai.mode, rank(d)));
+        // 网页能塞假数据进来，所以自动问模型要有节制：一分钟最多 40 位，正在看的人不受限
+        const t0 = Date.now(); while (autoAsked.length && t0 - autoAsked[0]! > 60_000) autoAsked.shift();
+        let room = Math.max(0, 40 - autoAsked.length);
+        const wanted = done.filter((d) => (!s.onlyWithImages || drew.has(d.dossier.user.id) || rank(d) > 0) && !d.dossier.override && !collector.busyWith(d.dossier.user.handle) && wantsModel(d.verdict, d.dossier, s.ai.mode, rank(d)));
+        const ask = wanted.filter((d) => rank(d) > 0 || (room-- > 0 && autoAsked.push(t0) > 0));
         // 先把结论发回页面，排队放到后面做；第一次问模型的先标成“判断中”，排完再更正
         const first = new Set(ask.filter((d) => !d.dossier.model).map((d) => d.dossier.user.id));
         for (const x of views) if (first.has(x.userId)) x.pending = true;
@@ -454,6 +459,8 @@ export function createService(db: AppDb) {
       await diag.resetDiagnostics();
       viewer = null;
       await chrome.storage.local.remove([VIEWER_KEY, SWEPT_KEY]);
+      // 已删除配置留下的密钥、暂停记录也一并清掉
+      for (const area of [chrome.storage.local, chrome.storage.session]) { const left = Object.keys(await area.get(null)).filter((k) => k.startsWith('xaf-ai-')); if (left.length) await area.remove(left); }
       await broadcast({ type: 'changed', handles: null, settings: null });
     }),
     getDiagnostics: diag.getDiagnostics,
@@ -480,6 +487,7 @@ export function createService(db: AppDb) {
       await serial(() => retrust(s));
       await chrome.storage.local.set({ [SWEPT_KEY]: ENGINE_VERSION });
     }
+    await collector.closeOrphan();
     await runAi();
   }
   return { onTabClosed: collector.closed, onPage, onRpc, onAlarm, start, rememberViewer, engineVersion: ENGINE_VERSION };

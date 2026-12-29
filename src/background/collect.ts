@@ -10,6 +10,8 @@ const DEADLINE = 3 * 60_000;
 const FIRST = 25_000, SILENT = 15_000;
 /** X 报错后先停一阵，继续加载只会让它停得更久 */
 const REST = 10 * 60_000;
+/** 记下小窗口是哪个。后台中途被浏览器关掉再启动时，凭它把没人管的小窗口关掉 */
+const OPEN_KEY = 'xaf-collect-window';
 interface Job { userId: string; handle: string; from: number | null; tabId: number | null; windowId: number | null; n: number; timer: ReturnType<typeof setTimeout>; done: Promise<CollectEnd>; settle(end: CollectEnd): void; onStep: OnStep | null; limit: number; /** 翻完媒体页还要看的列表：谁关注了此人 */ next: string[]; following: boolean; beat: ReturnType<typeof setTimeout> }
 type OnStep = (n: number, hidden: boolean, following: boolean, retrying: boolean) => void;
 
@@ -30,6 +32,7 @@ export function createCollector(onDone: (userId: string) => Promise<void>) {
     job = null;
     clearTimeout(j.timer); clearTimeout(j.beat);
     if (j.windowId !== null) await chrome.windows.remove(j.windowId).catch(() => { /* 用户已经关了 */ });
+    await chrome.storage.session.remove(OPEN_KEY).catch(() => {});
     await onDone(j.userId).catch(() => {});
     tell(j, end);
     j.settle(end);
@@ -54,6 +57,7 @@ export function createCollector(onDone: (userId: string) => Promise<void>) {
         // 算出的位置超出屏幕时浏览器会拒绝，改用默认位置
         const w = await make(corner).catch(() => make({}));
         j.windowId = w?.id ?? null;
+        if (j.windowId !== null) await chrome.storage.session.set({ [OPEN_KEY]: j.windowId }).catch(() => {});
         j.tabId = w?.tabs?.[0]?.id ?? null;
       };
       opening = open();
@@ -61,6 +65,12 @@ export function createCollector(onDone: (userId: string) => Promise<void>) {
       return { done };
     },
     current: () => job?.userId ?? null,
+    async closeOrphan() {
+      const id = (await chrome.storage.session.get(OPEN_KEY).catch(() => ({} as Record<string, unknown>)))[OPEN_KEY];
+      if (typeof id !== 'number' || job?.windowId === id) return;
+      await chrome.windows.remove(id).catch(() => {});
+      await chrome.storage.session.remove(OPEN_KEY).catch(() => {});
+    },
     /** 已经够下结论，后面的列表不用看了 */
     skipRest() { if (job) job.next = []; },
     /** 手头这个抓完再说 */

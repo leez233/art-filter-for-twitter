@@ -14,7 +14,7 @@ export { briefOf } from './brief';
 export { platformsOf } from './platforms';
 export { mediaRate, BUILTIN_RULES };
 
-export const ENGINE_VERSION = 25;
+export const ENGINE_VERSION = 26;
 
 const DAY = 864e5;
 /** Stable Diffusion 公开发布 */
@@ -387,6 +387,9 @@ export function evaluate(d: Dossier, s: Settings): Verdict {
   // 直接证据只有尺寸时最多疑似，产量不能帮它定论。文字模型看到的尺寸统计和规则是同一份，不算印证；看过图的才算
   const direct = evidence.filter((e) => isDirect(e) && (e.source !== 'model' || m?.usedVision));
   if (classification === 'ai' && direct.length && direct.every((e) => e.code === 'dimensions.generator')) { classification = 'suspected_ai'; if (byRules.classification === 'ai') byRules.classification = 'suspected_ai'; }
+  // 反过来也一样：没有别的手绘证据时，模型单独不能把人判成手绘；没看图的模型也不能把规则的疑似抹掉。简介里可以写话哄模型
+  const ownHuman = evidence.reduce((a, e) => a + (e.side === 'human' && e.source !== 'model' ? e.weight : 0), 0);
+  if (m && classification !== byRules.classification && ((classification === 'human' && ownHuman < 15) || (classification === 'unknown' && ['ai', 'suspected_ai', 'mixed'].includes(byRules.classification) && !m.usedVision && ownHuman < 15))) classification = byRules.classification;
   if (m && classification === 'unknown' && (m.classification === 'non_artist' || m.classification === 'reposter')
     // 只见过一两条就说不是画师，太草率
     && seen + reposts >= 5 && !creativeSigns(d).any && s.ruleWeights['model.other'] !== 0) classification = m.classification;

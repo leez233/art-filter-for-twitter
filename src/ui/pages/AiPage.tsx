@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { releaseUnusedAiOrigins } from '@/ui/permissions';
 import { NumberField } from '@/ui/components/NumberField';
 import type { AiTaskView, AiUsageDay } from '@/app/api';
 import { PROVIDERS, providerProfile } from '@/core/providers';
@@ -69,6 +70,7 @@ export function AiPage({
       ? settings.ai.profiles.map((p) => (p.id === next.id ? next : p))
       : [...settings.ai.profiles, next];
     await onPatch({ ai: { ...settings.ai, profiles } });
+    await releaseUnusedAiOrigins(settings.ai.profiles, profiles);
     setEditing(next);
   };
 
@@ -95,6 +97,7 @@ export function AiPage({
         visionProfileId: settings.ai.visionProfileId === id ? null : settings.ai.visionProfileId,
       },
     }); } catch (err) { onNotify(errorMessage(err), 'error'); return; }
+    await releaseUnusedAiOrigins(settings.ai.profiles, profiles);
     setEditing(null);
     onNotify(m.saved, 'info');
   };
