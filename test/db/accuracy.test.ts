@@ -7,6 +7,7 @@ import { saveSettings } from '@/background/settings';
 import { ENGINE_VERSION, evaluate } from '@/core/detect';
 import { CLASSES, type Classification, type Override } from '@/core/types';
 import { loadDossiers } from '@/db/dossier';
+import * as dossierStore from '@/db/dossier';
 import { AppDb, type UserRecord } from '@/db/schema';
 import { memoryArea } from '../ai/helpers';
 import { model, rule, settings, times, tweet, user } from '../detect/helpers';
@@ -245,4 +246,51 @@ it('匿名样本的顺序不随用户 ID 变化，包括分类相同但分数不
   expect(first).toHaveLength(3);
   expect(await samples([...bios].reverse())).toEqual(first);
   expect(await samples([bios[1]!, bios[2]!, bios[0]!])).toEqual(first);
+});
+
+it.each([
+  { label: '省略参数', args: [] },
+  { label: '传入 null', args: [null] },
+  { label: '传入字符串开关', args: [{ includeImported: 'yes' }] },
+])('统计和导出在$label时默认排除导入名单', async ({ args }) => {
+  await db.users.bulkPut([profile('1'), profile('2')]);
+  await db.manual_overrides.bulkPut([manual('1', 'human'), manual('2', 'ai', '导入')]);
+  const r = await service.onRpc('getAccuracyStats', args, 'global');
+  expect(r).toMatchObject({ includeImported: false, total: 1, imported: 1, mismatches: [{ userId: '1' }] });
+  const data = JSON.parse(await service.onRpc('exportAccuracyStats', args, 'global') as string);
+  expect(data).toMatchObject({ includeImported: false, samples: [{ manual: 'human' }] });
+});
+
+it('每读满 100 人后，下一批必须等计时器触发才开始', async () => {
+  await db.manual_overrides.bulkPut(times(201, i => manual(String(i), 'human')));
+  // 先让 IndexedDB 完成名单查询。第一批开始后只模拟 setTimeout，排除数据库自身的异步等待。
+  let signal!: () => void;
+  const started = new Promise<void>(resolve => { signal = resolve; });
+  const batches: number[] = [];
+  const load = vi.spyOn(dossierStore, 'loadDossiers').mockImplementation(async (_, ids) => {
+    if (!batches.length) {
+      vi.useFakeTimers({ toFake: ['setTimeout'] });
+      signal();
+    }
+    batches.push(ids.length);
+    return new Map();
+  });
+  try {
+    const pending = report();
+    await Promise.race([started, pending]);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(batches).toEqual([100]);
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(0);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(batches).toEqual([100, 100]);
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(0);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(batches).toEqual([100, 100, 1]);
+    expect(await pending).toMatchObject({ noProfile: 201 });
+  } finally {
+    vi.useRealTimers();
+    load.mockRestore();
+  }
 });
